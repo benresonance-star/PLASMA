@@ -93,9 +93,9 @@ jobs:
             git worktree add --detach "/tmp/prc-$variant" "$rev"
             cp render-core/rust-core/tests/persistent_performance.rs "/tmp/prc-$variant/render-core/rust-core/tests/"
             manifest="/tmp/prc-$variant/render-core/rust-core/Cargo.toml"
-            cargo test --release --manifest-path "$manifest" --test persistent_performance --no-run
-            bin=$(find "/tmp/prc-$variant/render-core/rust-core/target/release/deps" -maxdepth 1 -type f -executable -name 'persistent_performance-*' | head -n 1)
-            test -n "$bin"
+            cargo test --release --manifest-path "$manifest" --test persistent_performance --no-run --message-format=json > "/tmp/prc-$variant-build.jsonl"
+            bin=$(python -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,open(sys.argv[1])) if x.get("reason")=="compiler-artifact" and x.get("target",{}).get("name")=="persistent_performance" and x.get("executable")))' "/tmp/prc-$variant-build.jsonl")
+            test -x "$bin"
             /usr/bin/time -v "$bin" --ignored --nocapture 2>&1 | tee "evidence/persistent/$variant.log"
           done
       - uses: actions/upload-artifact@v4

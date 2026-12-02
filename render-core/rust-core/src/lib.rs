@@ -60,3 +60,5 @@ pub mod world_changes;
 pub mod persistent;
 
 pub mod worker_pool;
+
+pub mod world_adapter;
