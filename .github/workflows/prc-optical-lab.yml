@@ -1,0 +1,37 @@
+name: PRC optical laboratory
+on:
+  workflow_dispatch:
+  push:
+    branches: [render-core/architecture-lab]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --manifest-path render-core/rust-core/Cargo.toml --bin render
+      - run: python -m pip install pillow numpy
+      - name: Render paired doorway states
+        run: |
+          python render-core/architecture-lab/optical_lab.py evidence
+          for state in closed open; do
+            mkdir -p evidence/$state
+            (
+              cd evidence/$state
+              timeout 240 env PRC_OBJ=../$state.obj PRC_EYE=3,1.5,2 PRC_TARGET=0,1.2,0 PRC_SIZE=512 PRC_SPP=64 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 PRC_SKY_MIS=1 ../../render-core/rust-core/target/release/render
+              python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+            )
+          done
+          python - <<'PY'
+          import numpy as np,json
+          a,b=[np.fromfile('evidence/'+s+'/material-linear.f32',dtype='<f4').reshape(-1,3) for s in ('closed','open')]
+          assert np.isfinite(a).all() and np.isfinite(b).all()
+          w=np.array([.2722287,.6740818,.0536895])
+          result={'closed_mean':float((a@w).mean()),'open_mean':float((b@w).mean()),'hdr_rmse':float(np.sqrt(np.mean((a-b)**2)))}
+          open('evidence/comparison.json','w').write(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: optical-doorway-evidence
+          path: evidence/
