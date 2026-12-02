@@ -86,6 +86,20 @@ fn main()->std::io::Result<()>{
  });}});
  if std::env::var_os("PRC_HDR").is_some(){let mut f=File::create(if white{"white-linear.f32"}else{"material-linear.f32"})?;for a in &accumulation{for v in a.sum{f.write_all(&(v/a.count.max(1) as f32).to_le_bytes())?;}}}
  let seconds=start.elapsed().as_secs_f64();let (samples,rays)=totals.into_inner().unwrap();
+ if std::env::var_os("PRC_DENOISE").is_some(){
+ let ds=std::time::Instant::now();
+ let mut guides=Vec::with_capacity(n*n);let mut linear=Vec::with_capacity(n*n);
+ for (i,a) in accumulation.iter().enumerate(){let x=i%n;let y=i/n;let uv=[(x as f32+0.5)/n as f32*2.-1.,(y as f32+0.5)/n as f32*2.-1.];
+ let(o,v)=if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
+ let h=hit(o,v);let variance=if a.count>1{a.m2/((a.count-1) as f32*a.count as f32)}else{1.};
+ guides.push(plasma_render_core::denoise::Guide{normal:h.n,albedo:if white{[0.75;3]}else{ap1(h.c)},depth:h.t,variance});
+ linear.push(scale(a.sum,1./a.count.max(1) as f32));}
+ let filtered=plasma_render_core::denoise::atrous(&linear,&guides,n,n,3).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))?;
+ let mut f=File::create(format!("{}-denoised-{}spp.ppm",if white{"white"}else{"material"},spp))?;
+ write!(f,"P6\n{} {}\n255\n",n,n)?;
+ let mut out=Vec::with_capacity(n*n*3);for v in filtered{out.extend(rgb(scale(v,exposure)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8}));}f.write_all(&out)?;
+ eprintln!("denoise including guides seconds={:.3}",ds.elapsed().as_secs_f64());
+ }
  let mut metrics=std::fs::OpenOptions::new().create(true).append(true).open("performance.jsonl")?;
  writeln!(metrics,r#"{{"width":{},"height":{},"white":{},"spp_limit":{},"workers":{},"build_seconds":{},"render_seconds":{},"samples":{},"rays":{},"samples_per_second":{},"rays_per_second":{},"roughness":{},"adaptive":{},"lab":{}}}"#,n,n,white,spp,workers,build_seconds,seconds,samples,rays,samples as f64/seconds,rays as f64/seconds,rough,adaptive,lab)?;
  let mut f=File::create(if white{"white.ppm"}else{"material.ppm"})?;

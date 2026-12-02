@@ -1,0 +1,38 @@
+name: PRC denoising qualification
+on:
+  push:
+    branches: [render-core/denoise-integration]
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: render-core/rust-core
+        run: |
+          cargo test
+          cargo build --release --bin render
+          python -m pip install Pillow numpy
+          export PRC_SIZE=256 PRC_SPECIMEN=0 PRC_LIGHT=strip PRC_MATERIAL_ONLY=1 PRC_EV=0
+          PRC_SPP=512 target/release/render --lab
+          cp material.ppm reference.ppm
+          PRC_DENOISE=1 PRC_SPP=32 target/release/render --lab --progressive
+          python - <<'PY'
+          from PIL import Image
+          import numpy as np, glob, json
+          ref=np.asarray(Image.open('reference.ppm'),dtype=float)/255
+          report={}
+          for p in glob.glob('*.ppm'):
+              im=Image.open(p)
+              im.save(p[:-4]+'.png')
+              report[p]=float(np.sqrt(np.mean((np.asarray(im,dtype=float)/255-ref)**2)))
+          open('denoise-quality.json','w').write(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-denoise-comparison
+          path: |
+            render-core/rust-core/*.png
+            render-core/rust-core/performance.jsonl
+            render-core/rust-core/denoise-quality.json
