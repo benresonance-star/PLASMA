@@ -50,3 +50,30 @@ jobs:
           name: prc-cornell-images
           path: render-core/rust-core/*.png
           if-no-files-found: error
+      - name: Render mesh parity evidence
+        working-directory: render-core/rust-core
+        run: |
+          mv material.png analytic-material.png
+          mv white.png analytic-white.png
+          time cargo +stable run --release --bin render -- --mesh
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save("mesh-"+n+".png") for n in ("material","white")]'
+          python - <<'PY'
+          from PIL import Image, ImageChops, ImageStat
+          import json
+          report={}
+          for n in ("material","white"):
+              a=Image.open("analytic-"+n+".png").convert("RGB")
+              b=Image.open("mesh-"+n+".png").convert("RGB")
+              d=ImageChops.difference(a,b)
+              report[n]={"rmse_8bit":ImageStat.Stat(d).rms,"size":a.size}
+              d.point(lambda x:min(255,x*8)).save("difference-"+n+".png")
+          print(json.dumps(report))
+          with open("mesh-parity.json","w") as f: json.dump(report,f,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-mesh-parity
+          path: |
+            render-core/rust-core/*.png
+            render-core/rust-core/mesh-parity.json
+          if-no-files-found: error
