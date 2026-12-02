@@ -9,8 +9,8 @@ fn coat_eval(n:V,wo:V,wi:V,c:V,rough:f32,coated:bool)->(V,f32){
  let pi=std::f32::consts::PI;let nv=dot(n,wo);let nl=dot(n,wi);
  if nv<=0.||nl<=0.{return ([0.;3],0.)}
  if !coated{return (scale(c,1./pi),nl/pi)}
- let h=normalize(add(wo,wi));let nh=dot(n,h).max(0.);let vh=dot(wo,h).max(1e-8);
- let a2=rough.powi(4);let d=a2/(pi*(nh*nh*(a2-1.)+1.).powi(2));
+ let h=normalize(add(wo,wi));let nh=dot(n,h).clamp(0.,1.);let vh=dot(wo,h);if vh<=0.{return ([0.;3],0.)}
+ let a2=rough.powi(4);let d=a2/(pi*((1.-nh*nh)+a2*nh*nh).powi(2));
  let g=|x:f32|2.*x/(x+(a2+(1.-a2)*x*x).sqrt());
  let f=plasma_render_core::optics::fresnel(vh,1.,1.5);
  let fi=plasma_render_core::optics::fresnel(nv,1.,1.5);
@@ -35,10 +35,11 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32
  let t=normalize(cross(n,if n[1].abs()>0.9{[1.,0.,0.]}else{[0.,1.,0.]}));
  let phi=2.*pi*r.next_f32();let u=r.next_f32();
  let spec=coated&&r.next_f32()<0.5;
- let z=if spec{((1.-u)/(1.+(rough.powi(4)-1.)*u)).sqrt()}else{(1.-u).sqrt()};
+ let z=if spec{((1.-u)/((1.-u)+rough.powi(4)*u)).sqrt()}else{(1.-u).sqrt()};
  let rad=(1.-z*z).max(0.).sqrt();
  let h=normalize(add(add(scale(t,rad*phi.cos()),scale(cross(n,t),rad*phi.sin())),scale(n,z)));
- v=if spec{add(scale(h,2.*dot(wo,h)),scale(wo,-1.))}else{h};
+ if spec&&dot(wo,h)<=0.{break}
+ v=if spec{normalize(add(scale(h,2.*dot(wo,h)),scale(wo,-1.)))}else{h};
  let nl=dot(n,v);if nl<=0.||dot(ng,v)<=0.{break}
  let(f,p)=coat_eval(n,wo,v,c,rough,coated);if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
  }l
