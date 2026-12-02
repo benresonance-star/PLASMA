@@ -1,5 +1,17 @@
 use std::sync::Arc;
 use crate::{scene::V,triangle::{Triangle,TriangleHit}};
+const PAGE:usize=256;
+#[derive(Clone)]
+pub struct TrianglePages{pages:Vec<Arc<Vec<Triangle>>>,len:usize}
+impl TrianglePages{
+ fn new(ts:Vec<Triangle>)->Self{let len=ts.len();let mut pages=Vec::new();let mut it=ts.into_iter();loop{let page:Vec<_>=it.by_ref().take(PAGE).collect();if page.is_empty(){break}pages.push(Arc::new(page));}Self{pages,len}}
+ pub fn len(&self)->usize{self.len}
+ pub fn is_empty(&self)->bool{self.len==0}
+ pub fn iter(&self)->impl Iterator<Item=&Triangle>{self.pages.iter().flat_map(|p|p.iter())}
+ pub fn to_vec(&self)->Vec<Triangle>{self.iter().cloned().collect()}
+}
+impl std::ops::Index<usize> for TrianglePages{type Output=Triangle;fn index(&self,i:usize)->&Triangle{&self.pages[i/PAGE][i%PAGE]}}
+impl std::ops::IndexMut<usize> for TrianglePages{fn index_mut(&mut self,i:usize)->&mut Triangle{&mut Arc::make_mut(&mut self.pages[i/PAGE])[i%PAGE]}}
 #[derive(Clone,Copy)]
 struct Bounds{lo:V,hi:V}
 impl Bounds{
@@ -15,12 +27,12 @@ impl Bounds{
 #[derive(Clone)]
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Arc<Node>,Arc<Node>)}
 impl Node{
- fn refit(&mut self,ts:&[Triangle])->Bounds{
+ fn refit(&mut self,ts:&TrianglePages)->Bounds{
  match self{
  Self::Leaf(b,ids)=>{*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();*b},
  Self::Branch(b,l,r)=>{*b=Arc::make_mut(l).refit(ts).union(Arc::make_mut(r).refit(ts));*b}
  }}
- fn refit_dirty(&mut self,ts:&[Triangle],dirty:&[bool],stats:&mut RefitStats)->bool{
+ fn refit_dirty(&mut self,ts:&TrianglePages,dirty:&[bool],stats:&mut RefitStats)->bool{
  match self{
  Self::Leaf(b,ids)=>{if !ids.iter().any(|&i|dirty[i]){return false} *b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;true},
  Self::Branch(b,l,r)=>{let a=Arc::make_mut(l).refit_dirty(ts,dirty,stats);let c=Arc::make_mut(r).refit_dirty(ts,dirty,stats);if a||c{*b=l.bounds().union(r.bounds());stats.branches+=1;true}else{false}}
@@ -28,7 +40,7 @@ impl Node{
  fn index_paths(&self,path:&mut Vec<bool>,paths:&mut [Vec<bool>]){
  match self{Self::Leaf(_,ids)=>{for &i in ids{paths[i]=path.clone();}},Self::Branch(_,l,r)=>{path.push(false);l.index_paths(path,paths);path.pop();path.push(true);r.index_paths(path,paths);path.pop();}}
  }
- fn refit_path(&mut self,ts:&[Triangle],path:&[bool],stats:&mut RefitStats){
+ fn refit_path(&mut self,ts:&TrianglePages,path:&[bool],stats:&mut RefitStats){
  match self{Self::Leaf(b,ids)=>{debug_assert!(path.is_empty());*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;},Self::Branch(b,l,r)=>{if path[0]{Arc::make_mut(r).refit_path(ts,&path[1..],stats)}else{Arc::make_mut(l).refit_path(ts,&path[1..],stats)}*b=l.bounds().union(r.bounds());stats.branches+=1;}}
  }
  fn quality_cost(&self)->f64{
@@ -73,8 +85,8 @@ impl Node{
  ids=best.1;let right=ids.split_off(best.2);
  Self::Branch(b,Arc::new(Self::build(bounds,centers,ids,false)),Arc::new(Self::build(bounds,centers,right,false)))
  }
- fn blocked(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32)->bool{match self{Self::Leaf(b,ids)=>b.hit(o,d,min,max)&&ids.iter().any(|&i|ts[i].intersect(o,d,min,max).is_some()),Self::Branch(b,l,r)=>b.hit(o,d,min,max)&&(l.blocked(ts,o,d,min,max)||r.blocked(ts,o,d,min,max))}}
- fn query(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
+ fn blocked(&self,ts:&TrianglePages,o:V,d:V,min:f32,max:f32)->bool{match self{Self::Leaf(b,ids)=>b.hit(o,d,min,max)&&ids.iter().any(|&i|ts[i].intersect(o,d,min,max).is_some()),Self::Branch(b,l,r)=>b.hit(o,d,min,max)&&(l.blocked(ts,o,d,min,max)||r.blocked(ts,o,d,min,max))}}
+ fn query(&self,ts:&TrianglePages,o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
  let limit=best.as_ref().map_or(max,|(_,h)|h.t);
  match self{
  Self::Leaf(b,ids)=>{if !b.hit(o,d,min,limit){return}for &i in ids{let limit=best.as_ref().map_or(max,|(_,h)|h.t);if let Some(h)=ts[i].intersect(o,d,min,limit){if best.as_ref().map_or(true,|(j,k)|h.t<k.t||(h.t==k.t&&i<*j)){*best=Some((i,h));}}}},
@@ -95,18 +107,18 @@ pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
 #[derive(Debug,Clone,Copy)]
 pub struct BvhQuality{pub baseline:f64,pub current:f64,pub ratio:Option<f64>,pub rebuild_recommended:bool}
 #[derive(Clone)]
-pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Arc<Vec<Vec<bool>>>,objects:Arc<std::collections::BTreeMap<u32,Vec<usize>>>,baseline_cost:f64}
+pub struct Bvh{triangles:TrianglePages,root:Option<Node>,paths:Arc<Vec<Vec<bool>>>,objects:Arc<std::collections::BTreeMap<u32,Vec<usize>>>,baseline_cost:f64}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}let baseline_cost=root.as_ref().map_or(0.,Node::quality_cost);Ok(Self{triangles,root,paths:Arc::new(paths),objects:Arc::new(objects),baseline_cost})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}let baseline_cost=root.as_ref().map_or(0.,Node::quality_cost);Ok(Self{triangles:TrianglePages::new(triangles),root,paths:Arc::new(paths),objects:Arc::new(objects),baseline_cost})
  }
  /// Refit unchanged triangle topology; caller must preserve triangle index identity.
  pub fn refit(&mut self,triangles:Vec<Triangle>)->Result<(),&'static str>{
  if triangles.len()!=self.triangles.len(){return Err("triangle count changed")}
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- if triangles.iter().zip(&self.triangles).any(|(a,b)|a.object!=b.object){return Err("object identity changed")}
+ if triangles.iter().zip(self.triangles.iter()).any(|(a,b)|a.object!=b.object){return Err("object identity changed")}
  self.refit_validated(triangles);Ok(())
  }
  /// Apply indexed vertex edits atomically after validating the entire change set.
@@ -118,7 +130,7 @@ impl Bvh{
  let ratio=if baseline>0.&&baseline.is_finite()&&current.is_finite(){Some(current/baseline)}else{None};
  Ok(BvhQuality{baseline,current,ratio,rebuild_recommended:ratio.map_or(current>baseline||!current.is_finite(),|r|r>threshold)})
  }
- pub fn triangles(&self)->&[Triangle]{&self.triangles}
+ pub fn triangles(&self)->&TrianglePages{&self.triangles}
  pub fn object_triangles(&self,object:u32)->Option<&[usize]>{self.objects.get(&object).map(Vec::as_slice)}
  /// Translation of an existing renderer object; topology and identities remain unchanged.
  pub fn translate_object(&mut self,object:u32,delta:V)->Result<RefitStats,&'static str>{
@@ -136,9 +148,9 @@ impl Bvh{
  Ok(stats)
  }
  fn refit_validated(&mut self,triangles:Vec<Triangle>)->RefitStats{
- let dirty:Vec<bool>=triangles.iter().zip(&self.triangles).map(|(a,b)|a.vertices!=b.vertices).collect();
+ let dirty:Vec<bool>=triangles.iter().zip(self.triangles.iter()).map(|(a,b)|a.vertices!=b.vertices).collect();
  let mut stats=RefitStats{triangles:dirty.iter().filter(|&&x|x).count(),..Default::default()};
- if stats.triangles>0{if let Some(root)=&mut self.root{root.refit_dirty(&triangles,&dirty,&mut stats);}}
+ let triangles=TrianglePages::new(triangles);if stats.triangles>0{if let Some(root)=&mut self.root{root.refit_dirty(&triangles,&dirty,&mut stats);}}
  self.triangles=triangles;stats
  }
  pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{self.root.as_ref().is_some_and(|r|r.blocked(&self.triangles,o,d,min,max))}
@@ -204,6 +216,15 @@ impl Bvh{
  assert!(Arc::ptr_eq(&old.paths,&next.paths));assert!(Arc::ptr_eq(&old.objects,&next.objects));
  match (old.root.as_ref().unwrap(),next.root.as_ref().unwrap()){(Node::Branch(_,l,r),Node::Branch(_,a,b))=>assert_ne!(Arc::ptr_eq(l,a),Arc::ptr_eq(r,b)),_=>panic!("expected branches")}
  let o=[0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(old.intersect(o,d,0.001,10.).unwrap().t,4.);assert_eq!(next.intersect(o,d,0.001,10.).unwrap().t,2.);
+ }
+ #[test]fn paged_snapshot_isolation(){
+ let ts:Vec<_>=(0..1025).map(|i|Triangle{vertices:[[i as f32*3.,0.,0.],[i as f32*3.+1.,0.,0.],[i as f32*3.,1.,0.]],material:0,object:i}).collect();
+ let old=Bvh::with_binned(ts,false).unwrap();let mut next=old.clone();
+ next.translate_object(256,[0.,0.,2.]).unwrap();
+ assert_eq!(old.triangles.pages.len(),5);
+ for i in 0..5{assert_eq!(Arc::ptr_eq(&old.triangles.pages[i],&next.triangles.pages[i]),i!=1);}
+ let o=[768.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(old.intersect(o,d,0.001,10.).unwrap().t,4.);assert_eq!(next.intersect(o,d,0.001,10.).unwrap().t,2.);
+ assert_eq!(next.triangles.to_vec().len(),1025);
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }

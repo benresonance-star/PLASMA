@@ -13,7 +13,7 @@ impl DerivedScene{
  pub(crate) fn replace_acceleration(&mut self,revision:SceneRevision,bvh:Bvh)->bool{
  if revision!=self.revision{return false}
  let a=self.bvh.triangles();let b=bvh.triangles();
- if a.len()!=b.len()||a.iter().zip(b).any(|(a,b)|a.vertices!=b.vertices||a.object!=b.object||a.material!=b.material){return false}
+ if a.len()!=b.len()||a.iter().zip(b.iter()).any(|(a,b)|a.vertices!=b.vertices||a.object!=b.object||a.material!=b.material){return false}
  self.bvh=bvh;true
  }
  pub fn apply(&mut self,change:ChangeSet)->Result<RefitStats,&'static str>{
