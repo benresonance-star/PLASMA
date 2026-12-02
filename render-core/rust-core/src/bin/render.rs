@@ -85,8 +85,9 @@ fn main()->std::io::Result<()>{
  let arch_camera=|uv:[f32;2]|(eye,normalize(add(forward,scale(add(scale(right,uv[0]),scale(up,-uv[1])),(fov*0.5).tan()))));
  let light=if !lab{[0.,2.,0.,0.35,0.35]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("strip"){[0.,1.45,0.65,0.12,0.8]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("grazing"){[-1.1,0.85,0.15,0.18,0.65]}else{[0.,1.9,0.45,0.85,0.55]};
  let build_start=std::time::Instant::now();
- let mesh=if let Some(path)=&obj{plasma_render_core::mesh_scene::MeshScene::from_obj(std::path::Path::new(path))?}else if lab{plasma_render_core::mesh_scene::MeshScene::laboratory(light,specimen)}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
+ let mut mesh=if let Some(path)=&obj{plasma_render_core::mesh_scene::MeshScene::from_obj(std::path::Path::new(path))?}else if lab{plasma_render_core::mesh_scene::MeshScene::laboratory(light,specimen)}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
  let build_seconds=build_start.elapsed().as_secs_f64();
+ if let Some(path)=std::env::var_os("PRC_REFIT_OBJ") {let start=std::time::Instant::now();mesh.refit_obj(std::path::Path::new(&path))?;eprintln!("OBJ refit including parse seconds={:.6}",start.elapsed().as_secs_f64());}
  let use_mesh=obj.is_some()||std::env::args().any(|a|a=="--mesh");
  let hit=|o,v|if use_mesh||lab{mesh.hit(o,v)}else{cornell(o,v)};
  let blocked=|o,v,max|if legacy_shadow{hit(o,v).t<max}else if use_mesh||lab{mesh.occluded(o,v,max)}else{cornell(o,v).t<max};

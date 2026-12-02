@@ -25,7 +25,7 @@ fn face(ts:&mut Vec<Triangle>,lo:V,hi:V,k:usize,positive:bool,m:u32,id:u32){
  if positive{quad(ts,a,b,c,d,m,id)}else{quad(ts,a,d,c,b,m,id)}
 }
 impl MeshScene{
- pub fn from_obj(path:&std::path::Path)->std::io::Result<Self>{
+ fn obj_triangles(path:&std::path::Path)->std::io::Result<Vec<Triangle>>{
  use std::io::{BufRead,BufReader,Error,ErrorKind};
  let bad=||Error::new(ErrorKind::InvalidData,"invalid or unsupported OBJ geometry");
  let mut vertices:Vec<V>=Vec::new();let mut triangles=Vec::new();
@@ -39,7 +39,14 @@ impl MeshScene{
  _=>{}
  }}
  if triangles.is_empty(){return Err(bad())}
- let bvh=Bvh::new(triangles).map_err(|_|bad())?;
+ Ok(triangles)
+ }
+ pub fn refit_obj(&mut self,path:&std::path::Path)->std::io::Result<()> {
+ if self.ribbon_transform.is_some()||self.materials.len()!=1{return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"not a neutral OBJ scene"))}
+ self.bvh.refit(Self::obj_triangles(path)?).map_err(|_|std::io::Error::new(std::io::ErrorKind::InvalidData,"incompatible refit"))
+ }
+ pub fn from_obj(path:&std::path::Path)->std::io::Result<Self>{
+ let bvh=Bvh::new(Self::obj_triangles(path)?).map_err(|_|std::io::Error::new(std::io::ErrorKind::InvalidData,"invalid BVH"))?;
  Ok(Self{bvh,materials:vec![([0.75;3],0.)],ribbon_transform:None,normal_cache:None})
  }
 
