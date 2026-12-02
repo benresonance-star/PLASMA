@@ -48,6 +48,12 @@ jobs:
           open('evidence/comparison.json','w').write(json.dumps(result,indent=2))
           PY
           cmp evidence/open/material-linear.f32 evidence/refit/material-linear.f32
+      - name: Progressive viewport evidence
+        run: |
+          mkdir -p evidence/viewport
+          cd evidence/viewport
+          PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

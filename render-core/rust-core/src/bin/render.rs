@@ -65,7 +65,39 @@ fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,
  let(f,p)=coat_eval(n,wo,v,c,rough,coated,vndf);if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
  }l
 }
+
+fn viewport_demo()->std::io::Result<()>{
+ use plasma_render_core::{bvh::Bvh,triangle::Triangle,world_changes::{DerivedScene,SceneRevision,ChangeSet,VertexEdit},persistent::Service,viewport_controller::{Controller,Sampler},viewport_camera::{Camera,Projection},viewport_display::rgba8};
+ let mut ts=Vec::new();
+ let mut quad=|a:V,b:V,c:V,d:V,object:u32,material:u32|{for vertices in [[a,b,c],[a,c,d]]{ts.push(Triangle{vertices,object,material});}};
+ quad([-4.,0.,-3.],[4.,0.,-3.],[4.,0.,3.],[-4.,0.,3.],1,1);
+ quad([-4.,3.,-3.],[-4.,3.,3.],[4.,3.,3.],[4.,3.,-3.],2,0);
+ quad([-4.,0.,-3.],[-4.,3.,-3.],[4.,3.,-3.],[4.,0.,-3.],3,0);
+ quad([-4.,0.,3.],[4.,0.,3.],[4.,3.,3.],[-4.,3.,3.],4,0);
+ quad([4.,0.,-3.],[4.,3.,-3.],[4.,3.,3.],[4.,0.,3.],5,0);
+ quad([0.,0.,-3.],[0.,3.,-3.],[0.,3.,-0.8],[0.,0.,-0.8],6,0);
+ quad([0.,0.,0.8],[0.,3.,0.8],[0.,3.,3.],[0.,0.,3.],7,0);
+ quad([0.,2.2,-0.8],[0.,3.,-0.8],[0.,3.,0.8],[0.,2.2,0.8],8,0);
+ quad([0.02,0.,-0.8],[0.02,2.2,-0.8],[0.02,2.2,0.8],[0.02,0.,0.8],9,2);
+ let door=ts.len()-2;let original=[ts[door].vertices,ts[door+1].vertices];
+ let a=SceneRevision{branch:1,topology:1,geometry:1};let mut s=Service::new(DerivedScene::new(Bvh::with_binned(ts,true).unwrap(),a));
+ let camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
+ let (w,h)=(256usize,192usize);
+ let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
+ let hit=|o,d|match scene.bvh().intersect(o,d,0.001,1e9){Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};let c=match h.material{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]};Hit{t:h.t,n,ng:n,c,e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
+ let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();trace(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true)
+ });
+ let mut c=Controller::new();c.configure(&mut s,1,w,h,1,sample).unwrap();let mut rev=a;let mut baseline=None;
+ for (k,name) in ["closed","open","undo"].iter().enumerate(){
+ if k>0{let next=SceneRevision{geometry:rev.geometry+1,..rev};let edits=original.iter().enumerate().map(|(j,v)|VertexEdit{object:9,triangle:door+j,vertices:if k==1{v.map(|p|[p[0],p[1],p[2]+1.7])}else{*v}}).collect();s.apply(ChangeSet{base:rev,next,edits}).unwrap();rev=next;}
+ let start=std::time::Instant::now();let mut saved=0;
+ loop{c.tick(&mut s).unwrap();let n=s.sample_count(1).unwrap();if n>saved&&(saved==0||n>=16){let f=c.frame(&s,1).unwrap();let bytes=rgba8(&f.pixels,2.).unwrap();let mut file=File::create(format!("viewport-{name}-{}spp.ppm",f.samples))?;write!(file,"P6\n{w} {h}\n255\n")?;for p in bytes.chunks_exact(4){file.write_all(&p[..3])?;}saved=n;eprintln!("VIEWPORT {name} spp={n} seconds={}",start.elapsed().as_secs_f64());if n>=16{if k==0{baseline=Some(f.pixels);}else if k==1{assert_ne!(baseline.as_ref().unwrap(),&f.pixels);}else{assert_eq!(baseline.as_ref().unwrap(),&f.pixels);}break}}
+ if start.elapsed().as_secs()>180{return Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"viewport timeout"))}std::thread::sleep(std::time::Duration::from_millis(2));}
+ }Ok(())
+}
+
 fn main()->std::io::Result<()>{
+ if std::env::var_os("PRC_VIEWPORT_DEMO").is_some(){return viewport_demo()}
  let n=std::env::var("PRC_SIZE").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(1024).clamp(64,2048);let spp=std::env::var("PRC_SPP").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(64).clamp(1,4096);
  let exposure=std::env::var("PRC_EV").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(-1.).clamp(-8.,8.).exp2();
  let rough=std::env::var("PRC_ROUGHNESS").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(0.15).clamp(0.05,1.);
