@@ -20,6 +20,8 @@ jobs:
         run: |
           cargo test
           cargo build --release --bin render
+      - name: Install image conversion dependency
+        run: python -m pip install Pillow
       - name: Render synthetic open courtyard
         working-directory: render-core/rust-core
         run: |
