@@ -23,6 +23,12 @@ impl Node{
  Self::Leaf(b,ids)=>{if !ids.iter().any(|&i|dirty[i]){return false} *b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;true},
  Self::Branch(b,l,r)=>{let a=l.refit_dirty(ts,dirty,stats);let c=r.refit_dirty(ts,dirty,stats);if a||c{*b=l.bounds().union(r.bounds());stats.branches+=1;true}else{false}}
  }}
+ fn index_paths(&self,path:&mut Vec<bool>,paths:&mut [Vec<bool>]){
+ match self{Self::Leaf(_,ids)=>{for &i in ids{paths[i]=path.clone();}},Self::Branch(_,l,r)=>{path.push(false);l.index_paths(path,paths);path.pop();path.push(true);r.index_paths(path,paths);path.pop();}}
+ }
+ fn refit_path(&mut self,ts:&[Triangle],path:&[bool],stats:&mut RefitStats){
+ match self{Self::Leaf(b,ids)=>{debug_assert!(path.is_empty());*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;},Self::Branch(b,l,r)=>{if path[0]{r.refit_path(ts,&path[1..],stats)}else{l.refit_path(ts,&path[1..],stats)}*b=l.bounds().union(r.bounds());stats.branches+=1;}}
+ }
  fn bounds(&self)->Bounds{match self{Self::Leaf(b,_)|Self::Branch(b,_,_)=>*b}}
 
  fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>,binned:bool)->Self{
@@ -81,12 +87,12 @@ impl Node{
 }
 #[derive(Default,Debug,PartialEq,Eq)]
 pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
-pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>}
+pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};Ok(Self{triangles,root})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}Ok(Self{triangles,root,paths})
  }
  /// Refit unchanged triangle topology; caller must preserve triangle index identity.
  pub fn refit(&mut self,triangles:Vec<Triangle>)->Result<(),&'static str>{
@@ -94,6 +100,15 @@ impl Bvh{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
  if triangles.iter().zip(&self.triangles).any(|(a,b)|a.object!=b.object){return Err("object identity changed")}
  self.refit_validated(triangles);Ok(())
+ }
+ /// Apply indexed vertex edits atomically after validating the entire change set.
+ pub fn refit_sparse(&mut self,edits:&[(usize,[V;3])])->Result<RefitStats,&'static str>{
+ let mut seen=std::collections::BTreeSet::new();
+ for (i,v) in edits{if *i>=self.triangles.len()||!seen.insert(*i)||v.iter().flatten().any(|x|!x.is_finite()){return Err("invalid sparse edit")}}
+ let mut paths=std::collections::BTreeSet::new();let mut stats=RefitStats::default();
+ for (i,v) in edits{if self.triangles[*i].vertices!=*v{self.triangles[*i].vertices=*v;paths.insert(self.paths[*i].clone());stats.triangles+=1;}}
+ if let Some(root)=&mut self.root{for path in paths{root.refit_path(&self.triangles,&path,&mut stats);}}
+ Ok(stats)
  }
  fn refit_validated(&mut self,triangles:Vec<Triangle>)->RefitStats{
  let dirty:Vec<bool>=triangles.iter().zip(&self.triangles).map(|(a,b)|a.vertices!=b.vertices).collect();
@@ -126,6 +141,15 @@ impl Bvh{
  let stats=b.refit_validated(edited.clone());assert_eq!(stats.triangles,1);assert_eq!(stats.leaves,1);assert!(stats.branches>0);
  let fresh=Bvh::with_binned(edited,false).unwrap();
  for i in 0..128{let o=[i as f32*3.+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(b.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)),fresh.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)));}
+ }
+ #[test]fn sparse_transaction(){
+ let ts:Vec<_>=(0..128).map(|i|Triangle{vertices:[[i as f32*3.,0.,0.],[i as f32*3.+1.,0.,0.],[i as f32*3.,1.,0.]],material:0,object:i}).collect();
+ for mode in [false,true]{let mut b=Bvh::with_binned(ts.clone(),mode).unwrap();let mut edited=ts.clone();for v in &mut edited[17].vertices{v[2]+=2.;}
+ assert!(b.refit_sparse(&[(17,edited[17].vertices),(128,edited[17].vertices)]).is_err());
+ assert_eq!(b.intersect([51.2,0.2,4.],[0.,0.,-1.],0.001,10.).unwrap().t,4.);
+ let stats=b.refit_sparse(&[(17,edited[17].vertices)]).unwrap();assert_eq!(stats.triangles,1);assert_eq!(stats.leaves,1);
+ let fresh=Bvh::with_binned(edited,mode).unwrap();for i in 0..128{let o=[i as f32*3.+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(b.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)),fresh.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)));}
+ assert_eq!(b.refit_sparse(&[(17,ts[17].vertices)]).unwrap().triangles,1);}
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
