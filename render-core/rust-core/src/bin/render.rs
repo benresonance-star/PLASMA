@@ -32,18 +32,22 @@ fn coat_eval(n:V,wo:V,wi:V,c:V,rough:f32,coated:bool,vndf:bool)->(V,f32){
  let spec=f*d*g(nv)*g(nl)/(4.*nv*nl);
  (add(scale(c,(1.-fi)*(1.-fo)/pi),[spec;3]),0.5*nl/pi+0.5*if vndf{d*g(nv)/(4.*nv)}else{d*nh/(4.*vh)})
 }
-fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool)->V{
+fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool)->V{trace_portal(hit,blocked,o,v,r,white,light,rough,vndf,sky,sky_mis,false)}
+fn portal_pdf(o:V,d:V)->f32{
+ if d[0].abs()<1e-7{return 0.}let t=(-4.-o[0])/d[0];if t<=0.{return 0.}let y=o[1]+t*d[1];let z=o[2]+t*d[2];if y<0.||y>3.||z.abs()>3.{return 0.}t*t/(18.*d[0].abs())
+}
+fn sky_pdf(o:V,d:V,portal:bool)->f32{let u=if d[1]>0.{0.5/std::f32::consts::PI}else{0.};if portal{0.5*u+0.5*portal_pdf(o,d)}else{u}}
+fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool,portal:bool)->V{
  let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let pi=std::f32::consts::PI;
  for b in 0..8{
- let h=hit(o,v);if h.t>1e8{if sky&&v[1]>0.{l=add(l,scale(th,if sky_mis&&b>0{power(prev,0.5/pi)}else{1.}));}break}
+ let h=hit(o,v);if h.t>1e8{if sky&&v[1]>0.{l=add(l,scale(th,if sky_mis&&b>0{power(prev,sky_pdf(o,v,portal))}else{1.}));}break}
  if h.e>0.{if v[1]>0.{l=add(l,scale(th,h.e*if b==0{1.}else{power(prev,light_pdf(h.t,v[1],light))}));}break}
  let c=if white{[0.75;3]}else{ap1(h.c)};let coated=h.m==4&&!white;
  let wo=scale(v,-1.);let n=h.n;let ng=h.ng;
  o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
  if sky&&sky_mis{
- let y=r.next_f32();let phi=2.*pi*r.next_f32();let rad=(1.-y*y).sqrt();
- let dir=[rad*phi.cos(),y,rad*phi.sin()];let nl=dot(n,dir);let pdf=0.5/pi;
- if nl>0.&&dot(ng,dir)>0.&&!blocked(o,dir,1e8){
+ let dir=if portal&&r.next_f32()<0.5{normalize(add([-4.,3.*r.next_f32(),6.*r.next_f32()-3.],scale(o,-1.)))}else{let y=r.next_f32();let phi=2.*pi*r.next_f32();let rad=(1.-y*y).sqrt();[rad*phi.cos(),y,rad*phi.sin()]};let nl=dot(n,dir);let pdf=sky_pdf(o,dir,portal);
+ if dir[1]>0.&&pdf>0.&&nl>0.&&dot(ng,dir)>0.&&!blocked(o,dir,1e8){
  let(f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);
  l=add(l,scale(mul(th,f),nl/pdf*if b==7{1.}else{power(pdf,p)}));
  }}
@@ -84,9 +88,9 @@ fn viewport_demo()->std::io::Result<()>{
  let camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
  let (w,h)=if std::env::var_os("PRC_VIEWPORT_HALF").is_some(){(128usize,96usize)}else{(256usize,192usize)};
  let guide_camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
- let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
+ let portal=std::env::var_os("PRC_VIEWPORT_PORTAL").is_some();let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
  let hit=|o,d|match scene.bvh().intersect(o,d,0.001,1e9){Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};let c=match h.material{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]};Hit{t:h.t,n,ng:n,c,e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
- let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();trace(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true)
+ let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();trace_portal(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal)
  });
  let mut c=Controller::new();c.configure(&mut s,1,w,h,1,sample).unwrap();let reference=std::env::var_os("PRC_VIEWPORT_REFERENCE").is_some();if reference{c.budget(1,1024,16).unwrap();}let mut rev=a;let mut baseline=None;
  for (k,name) in ["closed","open","undo"].iter().enumerate(){
