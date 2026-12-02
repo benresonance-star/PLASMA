@@ -7,6 +7,9 @@ on:
     branches: [main]
     paths: ['render-core/rust-core/**', '.github/workflows/prc-lab.yml']
   workflow_dispatch:
+concurrency:
+  group: prc-specimen-preview-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -18,7 +21,7 @@ jobs:
       - name: Render preview
         working-directory: render-core/rust-core
         run: |
-          PRC_SPP=8 cargo run --release --bin render -- --lab
+          PRC_SIZE=384 PRC_SPP=8 cargo run --release --bin render -- --lab
           python -m pip install Pillow
           python -c 'from PIL import Image; [Image.open(n+".ppm").save("laboratory-"+n+".png") for n in ("white","material")]'
       - uses: actions/upload-artifact@v4
