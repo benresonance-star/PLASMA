@@ -1,0 +1,36 @@
+name: PRC preview fidelity qualification
+on:
+  push:
+    branches: [render-core/develop]
+    paths:
+      - 'render-core/rust-core/**'
+      - '.github/workflows/prc-preview-quality.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build
+        working-directory: render-core/rust-core
+        run: |
+          cargo test
+          cargo build --release --bin render
+          python -m pip install Pillow
+      - name: Progressive parity and linear HDR preview qualification
+        working-directory: render-core/rust-core
+        run: python web/qualify_preview.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prc-preview-fidelity
+          path: |
+            render-core/rust-core/preview-evidence/**/*.png
+            render-core/rust-core/preview-evidence/**/*.f32
+            render-core/rust-core/preview-evidence/**/*.u8
+            render-core/rust-core/preview-evidence/**/performance.jsonl
+            render-core/rust-core/preview-evidence/qualification.json
+          if-no-files-found: warn
