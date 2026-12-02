@@ -1,0 +1,66 @@
+name: PRC specimen preview
+on:
+  push:
+    branches: [render-core/develop]
+    paths: ['render-core/rust-core/**', '.github/workflows/prc-lab.yml']
+  pull_request:
+    branches: [main]
+    paths: ['render-core/rust-core/**', '.github/workflows/prc-lab.yml']
+  workflow_dispatch:
+concurrency:
+  group: prc-specimen-preview-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render preview
+        working-directory: render-core/rust-core
+        run: |
+          PRC_SIZE=512 PRC_SPP=32 PRC_EV=1 cargo run --release --bin render -- --lab
+          python -m pip install Pillow
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save("laboratory-"+n+".png") for n in ("white","material")]'
+      - name: Lacquer close-up
+        working-directory: render-core/rust-core
+        run: |
+          PRC_SPECIMEN=0 PRC_SIZE=1024 PRC_SPP=64 PRC_ROUGHNESS=0.08 PRC_EV=0 cargo run --release --bin render -- --lab
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save("lacquer-"+n+".png") for n in ("white","material")]'
+      - name: Controlled strip reflection
+        working-directory: render-core/rust-core
+        run: |
+          PRC_LIGHT=strip PRC_SPECIMEN=0 PRC_SIZE=768 PRC_SPP=64 PRC_ROUGHNESS=0.08 PRC_EV=0 target/release/render --lab
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save("strip-"+n+".png") for n in ("white","material")]'
+      - name: Matched roughness sweep
+        working-directory: render-core/rust-core
+        run: |
+          for rough in 0.05 0.15 0.35 0.65; do
+            PRC_MATERIAL_ONLY=1 PRC_LIGHT=strip PRC_SPECIMEN=0 PRC_SIZE=512 PRC_SPP=128 PRC_ROUGHNESS=$rough PRC_EV=0 target/release/render --lab
+            python -c "from PIL import Image; Image.open('material.ppm').save('roughness-$rough.png')"
+          done
+      - name: CPU performance qualification
+        working-directory: render-core/rust-core
+        run: |
+          lscpu > cpu-info.txt
+          export PRC_SIZE=256 PRC_SPP=16 PRC_SPECIMEN=0 PRC_THREADS=1
+          /usr/bin/time -v -o cpu-time.txt target/release/render --lab
+          if command -v perf >/dev/null && perf stat -e cycles,instructions -- true >/dev/null 2>&1; then
+            perf stat -x, -o cpu-counters.csv -e cycles,instructions,cache-references,cache-misses -- target/release/render --lab || echo "Hardware counter collection failed" > cpu-counter-status.txt
+          else
+            echo "Hardware PMU counters unavailable on this runner" > cpu-counter-status.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-laboratory-preview
+          path: |
+            render-core/rust-core/laboratory-*.png
+            render-core/rust-core/lacquer-*.png
+            render-core/rust-core/strip-*.png
+            render-core/rust-core/roughness-*.png
+            render-core/rust-core/performance.jsonl
+            render-core/rust-core/cpu-*.txt
+            render-core/rust-core/cpu-counters.csv
+          if-no-files-found: error

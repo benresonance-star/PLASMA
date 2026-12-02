@@ -1,0 +1,43 @@
+name: PRC normal cache qualification
+on:
+  push:
+    branches: [render-core/normal-cache]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/prc-normal-cache.yml']
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: render-core/rust-core
+        run: |
+          cargo test
+          cargo build --release --bin render
+          python -m pip install Pillow numpy
+          export PRC_SIZE=256 PRC_SPP=64 PRC_SPECIMEN=0 PRC_LIGHT=strip PRC_MATERIAL_ONLY=1 PRC_EV=0 PRC_HDR=1
+          for repeat in 1 2 3; do
+            target/release/render --lab
+            cp material-linear.f32 exact-$repeat.f32
+            cp material.ppm exact-$repeat.ppm
+            PRC_NORMAL_CACHE=1 target/release/render --lab
+            cp material-linear.f32 cache-$repeat.f32
+            cp material.ppm cache-$repeat.ppm
+          done
+          python - <<'PY'
+          import numpy as np,json
+          from PIL import Image
+          a=np.fromfile('exact-1.f32',dtype='<f4')
+          b=np.fromfile('cache-1.f32',dtype='<f4')
+          assert np.isfinite(a).all() and np.isfinite(b).all()
+          json.dump({'linear_rmse':float(np.sqrt(np.mean((a-b)**2))), 'max_abs':float(np.max(np.abs(a-b)))},open('normal-quality.json','w'))
+          for p in ['exact-1','cache-1']: Image.open(p+'.ppm').save(p+'.png')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-normal-cache
+          path: |
+            render-core/rust-core/*.png
+            render-core/rust-core/normal-quality.json
+            render-core/rust-core/performance.jsonl
