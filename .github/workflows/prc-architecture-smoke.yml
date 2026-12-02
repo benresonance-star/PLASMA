@@ -58,3 +58,54 @@ jobs:
         with:
           name: architecture-audit
           path: evidence/
+
+  sponza-preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        view: [longitudinal, transverse, upper]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire pinned Sponza mesh
+        run: |
+          mkdir -p evidence
+          git init /tmp/sponza
+          git -C /tmp/sponza remote add origin https://github.com/jimmiebergmann/Sponza.git
+          git -C /tmp/sponza fetch --depth=1 origin 222338979d32f4f4818466291bdbc29f192b86ba
+          git -C /tmp/sponza ls-tree -r --name-only FETCH_HEAD > evidence/source-files.txt
+          mesh=$(grep -iE '(^|/)sponza[.]obj$' evidence/source-files.txt | head -n 1)
+          test -n "$mesh"
+          git -C /tmp/sponza show "FETCH_HEAD:$mesh" > /tmp/sponza.obj
+          git -C /tmp/sponza rev-parse FETCH_HEAD > evidence/source-revision.txt
+          python render-core/architecture-lab/inspect_obj.py /tmp/sponza.obj --output evidence/mesh-audit.json
+          cp render-core/architecture-lab/sponza.json evidence/
+      - name: Build and render architectural preview
+        run: |
+          cargo build --release --manifest-path render-core/rust-core/Cargo.toml --bin render
+          python -m pip install Pillow
+          python - <<'PY'
+          from pathlib import Path
+          with open('/tmp/sponza.obj') as src, open('/tmp/sponza-m.obj','w') as dst:
+              for line in src:
+                  w=line.split()
+                  if w and w[0]=='v':
+                      dst.write('v '+' '.join(str(float(x)*0.01) for x in w[1:4])+'\n')
+                  elif w and w[0]=='f':
+                      assert len(w)==4, 'non-triangle'
+                      dst.write(line)
+          PY
+          cd evidence
+          case "${{ matrix.view }}" in
+            longitudinal) eye=-10,1.8,0; target=8,2.5,0;;
+            transverse) eye=0,1.8,3; target=0,3,-3;;
+            upper) eye=-8,7,0; target=8,3,0;;
+          esac
+          timeout 120s env PRC_OBJ=/tmp/sponza-m.obj PRC_EYE=$eye PRC_TARGET=$target PRC_SIZE=256 PRC_SPP=4 PRC_EV=1 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 ../render-core/rust-core/target/release/render
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sponza-preview-${{ matrix.view }}
+          path: evidence/
