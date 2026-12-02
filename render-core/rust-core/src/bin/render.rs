@@ -96,10 +96,13 @@ fn viewport_demo()->std::io::Result<()>{
  let variance=s.variance(1).unwrap_or_else(||vec![0.1/n as f32;w*h]); // one-sample fallback
  let (guides,ids)=plasma_render_core::viewport_guides::guides_with_ids(s.scene(),&guide_camera,w,h,|m|Some(match m{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]}),&variance).unwrap();
  let key=plasma_render_core::viewport_filter::Key{view:1,generation:s.generation(1).unwrap(),width:w,height:h,samples:n};
- let mut filter=plasma_render_core::viewport_filter::Filter::new();filter.submit_ids(key,f.pixels.clone(),guides,Some(ids)).unwrap();
+ let mut filter=plasma_render_core::viewport_filter::Filter::new();filter.submit_ids(key,f.pixels.clone(),guides.clone(),Some(ids.clone())).unwrap();
  let filtered=loop{if let Some(result)=filter.poll(key){break result.unwrap()}if filter_start.elapsed().as_secs()>30{return Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"filter timeout"))}std::thread::sleep(std::time::Duration::from_millis(1));};
  let bytes=rgba8(&filtered,2.).unwrap();let mut file=File::create(format!("viewport-{name}-{n}spp-denoised.ppm"))?;write!(file,"P6\n{w} {h}\n255\n")?;for p in bytes.chunks_exact(4){file.write_all(&p[..3])?;}
  eprintln!("VIEWPORT_FILTER {name} spp={n} seconds={}",filter_start.elapsed().as_secs_f64());
+ let fast_start=std::time::Instant::now();let fast=plasma_render_core::denoise::atrous_separable(&f.pixels,&guides,Some(&ids),w,h,if n<=4{3}else{2}).unwrap();
+ eprintln!("VIEWPORT_SEPARABLE {name} spp={n} seconds={}",fast_start.elapsed().as_secs_f64());
+ let bytes=rgba8(&fast,2.).unwrap();let mut file=File::create(format!("viewport-{name}-{n}spp-separable.ppm"))?;write!(file,"P6\n{w} {h}\n255\n")?;for p in bytes.chunks_exact(4){file.write_all(&p[..3])?;}
  saved=n;eprintln!("VIEWPORT {name} spp={n} seconds={}",start.elapsed().as_secs_f64());if n>=16{if k==0{baseline=Some(f.pixels);}else if k==1{assert_ne!(baseline.as_ref().unwrap(),&f.pixels);}else{assert_eq!(baseline.as_ref().unwrap(),&f.pixels);}break}}
  if start.elapsed().as_secs()>180{return Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"viewport timeout"))}std::thread::sleep(std::time::Duration::from_millis(2));}
  }Ok(())
