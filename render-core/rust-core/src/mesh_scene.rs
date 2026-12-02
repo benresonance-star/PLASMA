@@ -25,6 +25,24 @@ fn face(ts:&mut Vec<Triangle>,lo:V,hi:V,k:usize,positive:bool,m:u32,id:u32){
  if positive{quad(ts,a,b,c,d,m,id)}else{quad(ts,a,d,c,b,m,id)}
 }
 impl MeshScene{
+ pub fn from_obj(path:&std::path::Path)->std::io::Result<Self>{
+ use std::io::{BufRead,BufReader,Error,ErrorKind};
+ let bad=||Error::new(ErrorKind::InvalidData,"invalid or unsupported OBJ geometry");
+ let mut vertices:Vec<V>=Vec::new();let mut triangles=Vec::new();
+ for line in BufReader::new(std::fs::File::open(path)?).lines(){
+ let line=line?;let mut words=line.split('#').next().unwrap_or("").split_whitespace();
+ match words.next(){
+ Some("v")=>{let mut p=[0.;3];for x in &mut p{*x=words.next().ok_or_else(bad)?.parse::<f32>().map_err(|_|bad())?;if !x.is_finite(){return Err(bad())}}vertices.push(p);}
+ Some("f")=>{let mut ids=Vec::new();for w in words{let i=w.split('/').next().ok_or_else(bad)?.parse::<i64>().map_err(|_|bad())?;let j=if i<0{vertices.len() as i64+i}else{i-1};if i==0||j<0||j>=vertices.len() as i64{return Err(bad())}ids.push(j as usize);}
+ if ids.len()!=3{return Err(Error::new(ErrorKind::InvalidData,"OBJ must be triangulated before import"));}
+ let p=[vertices[ids[0]],vertices[ids[1]],vertices[ids[2]]];triangles.push(Triangle{vertices:p,material:0,object:1});}
+ _=>{}
+ }}
+ if triangles.is_empty(){return Err(bad())}
+ let bvh=Bvh::new(triangles).ok_or_else(bad)?;
+ Ok(Self{bvh,materials:vec![([0.75;3],0.)],ribbon_transform:None,normal_cache:None})
+ }
+
  pub fn cornell()->Self{
  let mut t=Vec::new();
  let lo=[-1.,0.,-1.];let hi=[1.,2.,1.];
