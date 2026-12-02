@@ -1,0 +1,31 @@
+//! Host-driven progressive viewport controller.
+use crate::{persistent::{Service,RenderJob},world_changes::{DerivedScene,SceneRevision},scene::V};
+use std::{collections::BTreeMap,sync::Arc};
+pub type Sampler=Arc<dyn Fn(&DerivedScene,usize,u32)->V+Send+Sync>;
+struct View{width:usize,height:usize,camera:u64,moving:bool,sampler:Sampler,job:Option<RenderJob>}
+pub struct Frame{pub revision:SceneRevision,pub camera:u64,pub width:usize,pub height:usize,pub samples:u32,pub pixels:Vec<V>}
+pub struct Controller{views:BTreeMap<u64,View>}
+impl Controller{
+ pub fn new()->Self{Self{views:BTreeMap::new()}}
+ pub fn configure(&mut self,s:&mut Service,id:u64,w:usize,h:usize,camera:u64,sampler:Sampler)->Result<(),&'static str>{
+ s.configure(id,w,h,camera)?;s.pause(id)?;
+ let job=self.views.remove(&id).and_then(|v|v.job);
+ self.views.insert(id,View{width:w,height:h,camera,moving:false,sampler,job});Ok(())
+ }
+ pub fn navigating(&mut self,s:&mut Service,id:u64,moving:bool,camera:u64,sampler:Sampler)->Result<(),&'static str>{
+ let v=self.views.get_mut(&id).ok_or("unknown viewport")?;
+ s.configure(id,v.width,v.height,camera)?;if moving&&!v.moving{s.pause(id)?;}v.camera=camera;v.moving=moving;v.sampler=sampler;Ok(())
+ }
+ pub fn tick(&mut self,s:&mut Service)->Result<(),&'static str>{
+ for (&id,v) in &mut self.views{
+ if v.job.as_mut().is_some_and(|j|j.ready()){let j=v.job.take().unwrap();let _=s.finish_job(j);}
+ if v.moving||v.job.is_some()||s.active_jobs()>=2{continue}
+ let samples=s.sample_count(id).ok_or("unknown viewport")?;
+ if samples<64{let sample=v.sampler.clone();v.job=Some(s.launch(id,(64-samples).min(if samples==0{1}else{4}),move|scene,i,f|sample(scene,i,f))?);}
+ }Ok(())
+ }
+ pub fn frame(&self,s:&Service,id:u64)->Option<Frame>{let v=self.views.get(&id)?;if v.moving{return None}let (samples,pixels)=s.image(id)?;if samples==0{return None}Some(Frame{revision:s.scene().revision(),camera:v.camera,width:v.width,height:v.height,samples,pixels})}
+}
+#[cfg(test)]mod tests{use super::*;use crate::bvh::Bvh;
+ #[test]fn progressive_navigation(){let r=SceneRevision{branch:1,topology:1,geometry:1};let mut s=Service::new(DerivedScene::new(Bvh::with_binned(vec![],false).unwrap(),r));let mut c=Controller::new();let sample:Sampler=Arc::new(|_,_,_|[1.;3]);c.configure(&mut s,1,2,2,1,sample.clone()).unwrap();c.tick(&mut s).unwrap();c.navigating(&mut s,1,true,2,sample.clone()).unwrap();assert!(c.frame(&s,1).is_none());c.navigating(&mut s,1,false,2,sample).unwrap();for _ in 0..1000{c.tick(&mut s).unwrap();if let Some(f)=c.frame(&s,1){assert_eq!(f.camera,2);assert_eq!(f.pixels,vec![[1.;3];4]);return}std::thread::sleep(std::time::Duration::from_millis(1));}panic!("preview timeout");}
+}

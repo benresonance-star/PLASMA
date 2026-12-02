@@ -67,6 +67,8 @@ impl Service{
  std::thread::scope(|scope|{for (k,part) in sums.chunks_mut(chunk).enumerate(){let sample=&sample;let cancel=&b.cancel;scope.spawn(move||{for (i,p) in part.iter_mut().enumerate(){if cancel.load(Ordering::Acquire){return}for frame in b.ticket.start..b.ticket.start+b.ticket.count{let v=sample(scene,k*chunk+i,frame);for c in 0..3{p[c]+=v[c]}}}});}});
  let result=self.complete(b.ticket,&sums);if result.is_err(){self.cancel(b.ticket);}result
  }
+ pub fn sample_count(&self,id:u64)->Option<u32>{self.views.get(&id).map(|v|v.samples)}
+ pub fn pause(&mut self,id:u64)->Result<(),&'static str>{let v=self.views.get_mut(&id).ok_or("unknown viewport")?;Self::reset(v);Ok(())}
  pub fn image(&self,id:u64)->Option<(u32,Vec<V>)>{let v=self.views.get(&id)?;Some((v.samples,v.sum.iter().map(|p|p.map(|x|x/v.samples.max(1) as f32)).collect()))}
  pub fn rebuild(&self,binned:bool)->Rebuild{let revision=self.scene.revision();let snapshot=self.scene.clone();Rebuild{revision,worker:std::thread::spawn(move||Bvh::with_binned(snapshot.bvh().triangles().to_vec(),binned))}}
  /// Call from an idle/maintenance tick, not the pointer event path.
