@@ -1,5 +1,6 @@
 //! Area-weighted rectangular sky sampling aids; never emit light.
-use crate::scene::{V,add,scale,dot,normalize,cross};
+use crate::scene::{V,add,scale,dot,normalize};
+fn cross(a:V,b:V)->V{[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
 #[derive(Clone,Debug)]pub struct Portal{origin:V,u:V,v:V,n:V,area:f32}
 impl Portal{
  pub fn new(origin:V,u:V,v:V)->Result<Self,&'static str>{if origin.iter().chain(u.iter()).chain(v.iter()).any(|x|!x.is_finite()){return Err("nonfinite portal")}let c=cross(u,v);let area=dot(c,c).sqrt();if !area.is_finite()||area<1e-6||dot(u,v).abs()>1e-5*dot(u,u).sqrt()*dot(v,v).sqrt(){return Err("invalid rectangle")}Ok(Self{origin,u,v,n:scale(c,1./area),area})}
