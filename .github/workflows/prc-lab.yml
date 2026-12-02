@@ -29,10 +29,24 @@ jobs:
         run: |
           PRC_SPECIMEN=0 PRC_SIZE=1024 PRC_SPP=32 PRC_EV=0 cargo run --release --bin render -- --lab
           python -c 'from PIL import Image; [Image.open(n+".ppm").save("lacquer-"+n+".png") for n in ("white","material")]'
+      - name: CPU performance qualification
+        working-directory: render-core/rust-core
+        run: |
+          lscpu > cpu-info.txt
+          export PRC_SIZE=256 PRC_SPP=16 PRC_SPECIMEN=0 PRC_THREADS=1
+          /usr/bin/time -v -o cpu-time.txt target/release/render --lab
+          if command -v perf >/dev/null && perf stat -e cycles,instructions -- true >/dev/null 2>&1; then
+            perf stat -x, -o cpu-counters.csv -e cycles,instructions,cache-references,cache-misses -- target/release/render --lab || echo "Hardware counter collection failed" > cpu-counter-status.txt
+          else
+            echo "Hardware PMU counters unavailable on this runner" > cpu-counter-status.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: prc-laboratory-preview
           path: |
             render-core/rust-core/laboratory-*.png
             render-core/rust-core/lacquer-*.png
+            render-core/rust-core/performance.jsonl
+            render-core/rust-core/cpu-*.txt
+            render-core/rust-core/cpu-counters.csv
           if-no-files-found: error
