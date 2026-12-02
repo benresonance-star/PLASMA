@@ -23,7 +23,7 @@ fn trace(mut o:V,mut v:V,r:&mut Rng,white:bool)->V{
  }l
 }
 fn main()->std::io::Result<()>{
- let n=512usize;let spp=64u32;
+ let n=1024usize;let spp=64u32;
  for white in [false,true]{
  let mut f=File::create(if white{"white.ppm"}else{"material.ppm"})?;
  write!(f,"P6\n{} {}\n255\n",n,n)?;
