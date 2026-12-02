@@ -5,16 +5,16 @@ pub fn add(a:V,b:V)->V{std::array::from_fn(|i|a[i]+b[i])}
 pub fn scale(a:V,s:f32)->V{a.map(|x|x*s)}
 pub fn normalize(a:V)->V{scale(a,1.0/dot(a,a).sqrt())}
 #[derive(Clone,Copy,Debug)]
-pub struct Hit{pub t:f32,pub n:V,pub c:V,pub e:f32,pub m:u32}
+pub struct Hit{pub t:f32,pub n:V,pub ng:V,pub c:V,pub e:f32,pub m:u32}
 pub fn cornell(o:V,v:V)->Hit{
- let mut h=Hit{t:1e9,n:[0.;3],c:[0.;3],e:0.,m:0};
+ let mut h=Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0};
  let walls=[(1,0.,1.,[0.75;3]),(1,2.,-1.,[0.75;3]),(0,-1.,1.,[0.75,0.08,0.06]),(0,1.,-1.,[0.08,0.65,0.12]),(2,-1.,1.,[0.75;3])];
  for (i,(k,q,sign,c)) in walls.into_iter().enumerate(){
   if v[k].abs()<=1e-5{continue}
   let t=(q-o[k])/v[k];let a=add(o,scale(v,t));
   if t>0.001&&t<h.t&&a[0].abs()<=1.001&&a[1]>=-0.001&&a[1]<=2.001&&a[2].abs()<=1.001{
    let mut n=[0.;3];n[k]=sign;
-   h=Hit{t,n,c,e:if i==1&&a[0].abs()<0.35&&a[2].abs()<0.35{12.}else{0.},m:0};
+   h=Hit{t,n,ng:n,c,e:if i==1&&a[0].abs()<0.35&&a[2].abs()<0.35{12.}else{0.},m:0};
   }
  }
  for (lo,hi) in [([-0.75,0.,-0.15],[-0.15,0.65,0.5]),([0.15,0.,-0.65],[0.75,1.25,0.]) ]{
@@ -22,7 +22,7 @@ pub fn cornell(o:V,v:V)->Hit{
    if v[k].abs()<=1e-5{continue}
    let t=((if side==0{lo[k]}else{hi[k]})-o[k])/v[k];let a=add(o,scale(v,t));
    if t>0.001&&t<h.t&&(0..3).all(|i|a[i]>=lo[i]-0.001&&a[i]<=hi[i]+0.001){
-    let mut n=[0.;3];n[k]=if side==0{-1.}else{1.};h=Hit{t,n,c:[0.75;3],e:0.,m:0};
+    let mut n=[0.;3];n[k]=if side==0{-1.}else{1.};h=Hit{t,n,ng:n,c:[0.75;3],e:0.,m:0};
    }
   }}
  }
