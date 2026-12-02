@@ -1,0 +1,49 @@
+{
+  "status": "policy-not-yet-wired-to-renderer",
+  "hardwareAssumption": "CPU only",
+  "stages": [
+    {
+      "size": 256,
+      "spp": 4,
+      "timeoutSeconds": 60
+    },
+    {
+      "size": 512,
+      "spp": 4,
+      "timeoutSeconds": 120
+    },
+    {
+      "size": 512,
+      "spp": 16,
+      "timeoutSeconds": 240
+    },
+    {
+      "size": 1024,
+      "spp": 32,
+      "timeoutSeconds": 900
+    }
+  ],
+  "reference": {
+    "size": 1024,
+    "spp": 128,
+    "manualApproval": true
+  },
+  "metrics": [
+    "mesh_load_seconds",
+    "bvh_build_seconds",
+    "render_seconds",
+    "rays",
+    "samples",
+    "workers",
+    "peak_rss",
+    "denoise_seconds"
+  ],
+  "policy": [
+    "publish each completed preview independently",
+    "retain raw and denoised output",
+    "do not automatically launch 4K reference",
+    "record timeout as incomplete rather than pass",
+    "measure scene throughput before escalating"
+  ],
+  "note": "Timeouts are proposed execution budgets, not measured performance. Requires renderer integration."
+}
