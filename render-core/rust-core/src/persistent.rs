@@ -5,14 +5,14 @@ use std::{collections::BTreeMap,sync::{Arc,atomic::{AtomicBool,AtomicUsize,Order
 pub struct Ticket{view:u64,serial:u64,generation:u64,pub start:u32,pub count:u32}
 pub struct Batch{pub ticket:Ticket,pub cancel:Arc<AtomicBool>}
 struct View{width:usize,height:usize,camera:u64,generation:u64,samples:u32,sum:Vec<V>,pending:Option<Batch>}
-pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64,active:Arc<AtomicUsize>,max_jobs:usize}
+pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64,active:Arc<AtomicUsize>,max_jobs:usize,pool:crate::worker_pool::Pool,foreground:Option<u64>}
 struct JobPermit(Arc<AtomicUsize>);
 impl Drop for JobPermit{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
-pub struct RenderJob{ticket:Ticket,worker:JoinHandle<Option<Vec<V>>>}
-impl RenderJob{pub fn ready(&self)->bool{self.worker.is_finished()}}
+pub struct RenderJob{ticket:Ticket,worker:std::sync::mpsc::Receiver<Option<Vec<V>>>,result:Option<Option<Vec<V>>>}
+impl RenderJob{pub fn ready(&mut self)->bool{if self.result.is_some(){return true}match self.worker.try_recv(){Ok(v)=>{self.result=Some(v);true},Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.result=Some(None);true},Err(_)=>false}}}
 pub struct Rebuild{revision:SceneRevision,worker:JoinHandle<Result<Bvh,&'static str>>}
 impl Service{
- pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0,active:Arc::new(AtomicUsize::new(0)),max_jobs:2}}
+ pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0,active:Arc::new(AtomicUsize::new(0)),max_jobs:2,pool:crate::worker_pool::Pool::new(2,2),foreground:None}}
  pub fn scene(&self)->&DerivedScene{&self.scene}
  fn reset(v:&mut View){if let Some(b)=v.pending.take(){b.cancel.store(true,Ordering::Release);}v.generation=v.generation.checked_add(1).expect("generation exhausted");v.samples=0;v.sum.fill([0.;3]);}
  fn reset_all(&mut self){for v in self.views.values_mut(){Self::reset(v)}}
@@ -40,22 +40,23 @@ impl Service{
  if sum.len()!=v.sum.len()||sum.iter().zip(&v.sum).any(|(a,b)|(0..3).any(|i|!a[i].is_finite()||!(a[i]+b[i]).is_finite())){return Err("invalid radiance")}
  for (a,b) in v.sum.iter_mut().zip(sum){for i in 0..3{a[i]+=b[i]}}v.samples+=t.count;v.pending=None;Ok(())
  }
+ pub fn set_foreground(&mut self,id:u64)->Result<(),&'static str>{if !self.views.contains_key(&id){return Err("unknown viewport")}self.foreground=Some(id);Ok(())}
  pub fn active_jobs(&self)->usize{self.active.load(Ordering::Acquire)}
  pub fn launch(&mut self,id:u64,count:u32,sample:impl Fn(&DerivedScene,usize,u32)->V+Send+Sync+'static)->Result<RenderJob,&'static str>{
  if self.active.load(Ordering::Acquire)>=self.max_jobs{return Err("worker budget exhausted")}
  if count>16{return Err("interactive batch exceeds sample budget")}
  let b=self.begin(id,count)?;self.active.fetch_add(1,Ordering::AcqRel);let permit=JobPermit(self.active.clone());let ticket=b.ticket;let n=self.views[&id].sum.len();let scene=self.scene.clone();
- let worker=std::thread::spawn(move||{
+ let worker=self.pool.submit(self.foreground==Some(id),move||{
  let _permit=permit;
  let mut sums=vec![[0.;3];n];
  for (i,p) in sums.iter_mut().enumerate(){for frame in ticket.start..ticket.start+ticket.count{
  if b.cancel.load(Ordering::Acquire){return None}
  let v=sample(&scene,i,frame);for c in 0..3{p[c]+=v[c]}
  }}Some(sums)
- });Ok(RenderJob{ticket,worker})
+ });match worker{Ok(worker)=>Ok(RenderJob{ticket,worker,result:None}),Err(e)=>{self.cancel(ticket);Err(e)}}
  }
- pub fn finish_job(&mut self,job:RenderJob)->Result<(),&'static str>{
- let t=job.ticket;match job.worker.join(){Ok(Some(sum))=>{let r=self.complete(t,&sum);if r.is_err(){self.cancel(t);}r},_=>{self.cancel(t);Err("cancelled or failed worker")}}
+ pub fn finish_job(&mut self,mut job:RenderJob)->Result<(),&'static str>{
+ let t=job.ticket;match job.result.take().or_else(||job.worker.recv().ok()){Some(Some(sum))=>{let r=self.complete(t,&sum);if r.is_err(){self.cancel(t);}r},_=>{self.cancel(t);Err("cancelled or failed worker")}}
  }
  pub fn render_batch(&mut self,id:u64,count:u32,sample:impl Fn(&DerivedScene,usize,u32)->V+Sync)->Result<(),&'static str>{
  let b=self.begin(id,count)?;let n=self.views[&id].sum.len();let mut sums=vec![[0.;3];n];

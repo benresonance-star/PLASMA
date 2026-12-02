@@ -58,3 +58,5 @@ pub mod render_session;
 pub mod world_changes;
 
 pub mod persistent;
+
+pub mod worker_pool;
