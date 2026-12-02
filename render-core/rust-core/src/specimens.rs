@@ -7,7 +7,23 @@ fn grid(f:impl Fn(f32,f32)->V,nu:usize,nv:usize,material:u32,object:u32)->Vec<Tr
  for vertices in [[a,b,c],[a,c,d]]{out.push(Triangle{vertices,material,object});}
  }}out
 }
-pub fn ribbon(m:u32,id:u32)->Vec<Triangle>{grid(|u,v|{let x=2.*u-1.;[x,0.3*(x*4.).sin(),v-0.5]},256,16,m,id)}
+pub fn ribbon(m:u32,id:u32)->Vec<Triangle>{
+ let p=|i:usize,j:usize,side:f32|{let x=2.*i as f32/256.-1.;let slope=1.2*(4.*x).cos();let d=0.018*side/(1.+slope*slope).sqrt();[x-slope*d,0.3*(4.*x).sin()+d,j as f32/16.-0.5]};
+ let mut out=Vec::new();
+ let mut q=|a,b,c,d|{for vertices in [[a,b,c],[a,c,d]]{out.push(Triangle{vertices,material:m,object:id});}};
+ for i in 0..256{for j in 0..16{
+ q(p(i,j,1.),p(i,j+1,1.),p(i+1,j+1,1.),p(i+1,j,1.));
+ q(p(i,j,-1.),p(i+1,j,-1.),p(i+1,j+1,-1.),p(i,j+1,-1.));
+ }}
+ for i in 0..256{
+ q(p(i,0,1.),p(i+1,0,1.),p(i+1,0,-1.),p(i,0,-1.));
+ q(p(i,16,1.),p(i,16,-1.),p(i+1,16,-1.),p(i+1,16,1.));
+ }
+ for j in 0..16{
+ q(p(0,j,1.),p(0,j,-1.),p(0,j+1,-1.),p(0,j+1,1.));
+ q(p(256,j,1.),p(256,j+1,1.),p(256,j+1,-1.),p(256,j,-1.));
+ }out
+}
 pub fn leaf(m:u32,id:u32)->Vec<Triangle>{grid(|u,v|{let w=0.35*(std::f32::consts::PI*(0.01+0.98*u)).sin();let x=(2.*v-1.)*w;[x,0.12*(1.-x.abs()/w)+0.15*u*u,u]},48,16,m,id)}
 pub fn wedge(m:u32,id:u32)->Vec<Triangle>{
  let p=[[0.,0.,0.],[1.,0.,0.],[1.,0.,0.5],[0.,0.,0.5],[0.,0.02,0.],[1.,0.35,0.],[1.,0.35,0.5],[0.,0.02,0.5]];
