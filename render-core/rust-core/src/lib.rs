@@ -21,3 +21,11 @@ mod tests {
  #[test] fn mis_partition(){for i in 1..100 {let a=i as f32;assert!((power(a,3.0)+power(3.0,a)-1.0).abs()<1e-6);}}
  #[test] fn white_policy(){assert_eq!(white_override([0.2;3],3,0.0,2),([0.2;3],3));assert_eq!(white_override([0.2;3],3,0.0,1),([0.75;3],0));assert_eq!(white_override([0.2;3],0,12.0,1),([0.2;3],0));}
 }
+
+// Scalar ABI: no JS glue, pointers or shared memory required.
+#[no_mangle] pub extern "C" fn prc_abi_version()->u32 {1}
+#[no_mangle] pub extern "C" fn prc_rng(seed:u32)->f32 {Rng(seed).next_f32()}
+#[no_mangle] pub extern "C" fn prc_mis(a:f32,b:f32)->f32 {power(a,b)}
+#[no_mangle] pub extern "C" fn prc_ggx(n:f32)->f32 {ggx_d(n)}
+#[no_mangle] pub extern "C" fn prc_smith(n:f32)->f32 {smith(n)}
+#[no_mangle] pub extern "C" fn prc_white_material(m:u32,e:f32,p:u32)->u32 {white_override([0.2;3],m,e,p).1}
