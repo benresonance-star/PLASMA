@@ -67,11 +67,19 @@ fn main()->std::io::Result<()>{
  let adaptive=std::env::args().any(|a|a=="--adaptive");
  let lab=std::env::args().any(|a|a=="--lab");
  let specimen=std::env::var("PRC_SPECIMEN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<4);
+ let obj=std::env::var_os("PRC_OBJ");
+ let parse_vec=|key:&str,default:V|->std::io::Result<V>{match std::env::var(key){Ok(s)=>{let v=s.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>,_>>().map_err(|_|std::io::Error::new(std::io::ErrorKind::InvalidInput,key))?;if v.len()!=3||v.iter().any(|x|!x.is_finite()){return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,key))}Ok([v[0],v[1],v[2]])},Err(_)=>Ok(default)}};
+ let eye=parse_vec("PRC_EYE",[0.,1.6,3.])?;let target=parse_vec("PRC_TARGET",[0.,1.6,0.])?;
+ let delta=add(target,scale(eye,-1.));let right_raw=cross(delta,[0.,1.,0.]);
+ if obj.is_some()&&(dot(delta,delta)<1e-8||dot(right_raw,right_raw)<1e-8){return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"degenerate camera"))}
+ let forward=normalize(delta);let right=normalize(right_raw);let up=normalize(cross(right,forward));
+ let fov=std::env::var("PRC_FOV").ok().and_then(|x|x.parse::<f32>().ok()).filter(|x|x.is_finite()&&*x>1.&&*x<170.).unwrap_or(60.).to_radians();
+ let arch_camera=|uv:[f32;2]|(eye,normalize(add(forward,scale(add(scale(right,uv[0]),scale(up,-uv[1])),(fov*0.5).tan()))));
  let light=if !lab{[0.,2.,0.,0.35,0.35]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("strip"){[0.,1.45,0.65,0.12,0.8]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("grazing"){[-1.1,0.85,0.15,0.18,0.65]}else{[0.,1.9,0.45,0.85,0.55]};
  let build_start=std::time::Instant::now();
- let mesh=if lab{plasma_render_core::mesh_scene::MeshScene::laboratory(light,specimen)}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
+ let mesh=if let Some(path)=&obj{plasma_render_core::mesh_scene::MeshScene::from_obj(std::path::Path::new(path))?}else if lab{plasma_render_core::mesh_scene::MeshScene::laboratory(light,specimen)}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
  let build_seconds=build_start.elapsed().as_secs_f64();
- let use_mesh=std::env::args().any(|a|a=="--mesh");
+ let use_mesh=obj.is_some()||std::env::args().any(|a|a=="--mesh");
  let hit=|o,v|if use_mesh||lab{mesh.hit(o,v)}else{cornell(o,v)};
  let blocked=|o,v,max|if legacy_shadow{hit(o,v).t<max}else if use_mesh||lab{mesh.occluded(o,v,max)}else{cornell(o,v).t<max};
  let workers=std::env::var("PRC_THREADS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&n|n>0).unwrap_or_else(||std::thread::available_parallelism().map_or(1,|n|n.get())).min(n);
@@ -82,7 +90,7 @@ fn main()->std::io::Result<()>{
  let mut pixels=vec![0u8;n*n*3];
  let rows=(n+workers-1)/workers;
  let totals=std::sync::Mutex::new((0u64,0u64));
- std::thread::scope(|scope|{for (chunk,(buf,acc)) in pixels.chunks_mut(rows*n*3).zip(accumulation.chunks_mut(rows*n)).enumerate(){let hit=&hit;let blocked=&blocked;let totals=&totals;scope.spawn(move ||{
+ std::thread::scope(|scope|{for (chunk,(buf,acc)) in pixels.chunks_mut(rows*n*3).zip(accumulation.chunks_mut(rows*n)).enumerate(){let hit=&hit;let blocked=&blocked;let totals=&totals;let obj=&obj;let arch_camera=&arch_camera;scope.spawn(move ||{
  let rays=std::cell::Cell::new(0u64);let mut samples=0u64;let counted_blocked=|o,v,max|{rays.set(rays.get()+1);blocked(o,v,max)};
  let counted_hit=|o,v|{rays.set(rays.get()+1);hit(o,v)};
  for (local,pixel) in buf.chunks_exact_mut(3).enumerate(){let y=chunk*rows+local/n;let x=local%n;
@@ -91,7 +99,7 @@ fn main()->std::io::Result<()>{
  let state=&mut acc[local];let initial=state.count;let mut sum=state.sum;let mut count=state.count;let mut mean=state.mean;let mut m2=state.m2;for frame in count..spp{
  let mut r=Rng(((y*n+x) as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));
  let uv=[(x as f32+r.next_f32())/n as f32*2.-1.,(y as f32+r.next_f32())/n as f32*2.-1.];
- let(o,v)=if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
+ let(o,v)=if obj.is_some(){arch_camera(uv)}else if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
  let sample=trace(&counted_hit,&counted_blocked,o,v,&mut r,white,light,rough,vndf);sum=add(sum,sample);count+=1;
  let lum=dot(sample,[0.272229,0.674082,0.053689]);let delta=lum-mean;mean+=delta/count as f32;m2+=delta*(lum-mean);
  if adaptive&&count>=32&&count%8==0{let se=(m2/((count-1) as f32*count as f32)).sqrt();if se<0.005+0.03*mean.abs(){break}}
@@ -106,7 +114,7 @@ fn main()->std::io::Result<()>{
  let ds=std::time::Instant::now();
  let mut guides=Vec::with_capacity(n*n);let mut linear=Vec::with_capacity(n*n);
  for (i,a) in accumulation.iter().enumerate(){let x=i%n;let y=i/n;let uv=[(x as f32+0.5)/n as f32*2.-1.,(y as f32+0.5)/n as f32*2.-1.];
- let(o,v)=if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
+ let(o,v)=if obj.is_some(){arch_camera(uv)}else if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
  let h=hit(o,v);let variance=if a.count>1{a.m2/((a.count-1) as f32*a.count as f32)}else{1.};
  guides.push(plasma_render_core::denoise::Guide{normal:h.n,albedo:if white{[0.75;3]}else{ap1(h.c)},depth:h.t,variance});
  linear.push(scale(a.sum,1./a.count.max(1) as f32));}
