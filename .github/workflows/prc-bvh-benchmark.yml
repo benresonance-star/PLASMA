@@ -47,6 +47,38 @@ jobs:
             done
             cmp evidence/$trial-exact/material-linear.f32 evidence/$trial-binned/material-linear.f32
           done
+      - name: Complex mesh refit parity
+        run: |
+          python - <<'PY'
+          n=0
+          with open('/tmp/sponza-m.obj') as src, open('/tmp/sponza-edited.obj','w') as dst:
+              for line in src:
+                  p=line.split()
+                  if p and p[0]=='v':
+                      n+=1
+                      x,y,z=map(float,p[1:4])
+                      if -2<x<2 and y<3: x+=0.15
+                      dst.write(f'v {x} {y} {z}\n')
+                  else: dst.write(line)
+          PY
+          export PRC_EYE=-10,1.8,0 PRC_TARGET=8,2.5,0 PRC_SIZE=256 PRC_SPP=16 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_THREADS=4 PRC_SKY_MIS=1
+          for mode in original fresh refit undo; do
+            mkdir -p evidence/complex-$mode
+            (
+              cd evidence/complex-$mode
+              unset PRC_REFIT_OBJ PRC_BINNED_BVH
+              export PRC_OBJ=/tmp/sponza-m.obj
+              case "$mode" in
+                fresh) export PRC_OBJ=/tmp/sponza-edited.obj;;
+                refit) export PRC_REFIT_OBJ=/tmp/sponza-edited.obj;;
+                undo) export PRC_OBJ=/tmp/sponza-edited.obj PRC_REFIT_OBJ=/tmp/sponza-m.obj;;
+              esac
+              timeout 240 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> render.log
+              sha256sum material-linear.f32 > hdr.sha256
+            )
+          done
+          cmp evidence/complex-fresh/material-linear.f32 evidence/complex-refit/material-linear.f32
+          cmp evidence/complex-original/material-linear.f32 evidence/complex-undo/material-linear.f32
       - uses: actions/upload-artifact@v4
         if: always()
         with:
