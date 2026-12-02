@@ -4,9 +4,9 @@ use std::{collections::BTreeMap,sync::Arc};
 pub type Sampler=Arc<dyn Fn(&DerivedScene,usize,u32)->V+Send+Sync>;
 struct View{width:usize,height:usize,camera:u64,moving:bool,sampler:Sampler,job:Option<RenderJob>}
 pub struct Frame{pub revision:SceneRevision,pub camera:u64,pub width:usize,pub height:usize,pub samples:u32,pub pixels:Vec<V>}
-pub struct Controller{views:BTreeMap<u64,View>}
+pub struct Controller{views:BTreeMap<u64,View>,foreground:Option<u64>,cursor:usize}
 impl Controller{
- pub fn new()->Self{Self{views:BTreeMap::new()}}
+ pub fn new()->Self{Self{views:BTreeMap::new(),foreground:None,cursor:0}}
  pub fn configure(&mut self,s:&mut Service,id:u64,w:usize,h:usize,camera:u64,sampler:Sampler)->Result<(),&'static str>{
  s.configure(id,w,h,camera)?;s.pause(id)?;
  let job=self.views.remove(&id).and_then(|v|v.job);
@@ -16,9 +16,11 @@ impl Controller{
  let v=self.views.get_mut(&id).ok_or("unknown viewport")?;
  s.configure(id,v.width,v.height,camera)?;if moving&&!v.moving{s.pause(id)?;}v.camera=camera;v.moving=moving;v.sampler=sampler;Ok(())
  }
+ pub fn focus(&mut self,s:&mut Service,id:u64)->Result<(),&'static str>{if !self.views.contains_key(&id){return Err("unknown viewport")}s.set_foreground(id)?;self.foreground=Some(id);Ok(())}
  pub fn tick(&mut self,s:&mut Service)->Result<(),&'static str>{
- for (&id,v) in &mut self.views{
- if v.job.as_mut().is_some_and(|j|j.ready()){let j=v.job.take().unwrap();let _=s.finish_job(j);}
+ for v in self.views.values_mut(){if v.job.as_mut().is_some_and(|j|j.ready()){let j=v.job.take().unwrap();let _=s.finish_job(j);}}
+ let mut ids:Vec<u64>=self.views.keys().copied().filter(|id|Some(*id)!=self.foreground).collect();if !ids.is_empty(){let n=ids.len();ids.rotate_left(self.cursor%n);self.cursor=self.cursor.wrapping_add(1);}if let Some(id)=self.foreground{ids.insert(0,id);}
+ for id in ids{let v=self.views.get_mut(&id).unwrap();
  if v.moving||v.job.is_some()||s.active_jobs()>=2{continue}
  let samples=s.sample_count(id).ok_or("unknown viewport")?;
  if samples<64{let sample=v.sampler.clone();v.job=Some(s.launch(id,(64-samples).min(if samples==0{1}else{4}),move|scene,i,f|sample(scene,i,f))?);}
