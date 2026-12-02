@@ -62,3 +62,5 @@ pub mod persistent;
 pub mod worker_pool;
 
 pub mod world_adapter;
+
+pub mod surface_map;
