@@ -100,3 +100,24 @@ fn optical_branch_and_undo_invalidate(){
  for (old,new) in [(a,b),(b,a)]{let p=classify(old,new);assert_eq!(p.geometry,GeometryUpdate::Reuse);assert!(p.reset_accumulation&&p.invalidate_radiance_cache);}
  let p=classify(a,Revision{branch:2,..a});assert_eq!(p.geometry,GeometryUpdate::Rebuild);assert!(p.reset_accumulation&&p.invalidate_radiance_cache);
 }
+
+#[test]
+fn repeated_architectural_edits_and_undo(){
+ let original:Vec<_>=(0..1024).map(|i|panel(2.+(i%16) as f32,3.*((i/16)%8) as f32,3.*(i/128) as f32,i)).collect();
+ for binned in [false,true]{
+ let mut persistent=Bvh::with_binned(original.clone(),binned).unwrap();
+ for shift in [0.,2.5,-3.,8.,0.,8.,0.]{
+ let mut edited=original.clone();
+ for t in edited.iter_mut().filter(|t|t.object%17==0){for v in &mut t.vertices{v[1]+=shift;}}
+ persistent.refit(edited.clone()).unwrap();
+ let fresh=Bvh::with_binned(edited,binned).unwrap();
+ for i in 0..2048{
+ let o=[0.,(i%64) as f32*0.4,(i/64) as f32*0.75];
+ let d=[1.,0.013*((i%7) as f32-3.),0.011*((i%5) as f32-2.)];
+ let hit=|b:&Bvh|b.intersect(o,d,0.001,100.).map(|h|(h.t,h.object,h.normal,h.barycentric));
+ assert_eq!(hit(&persistent),hit(&fresh));
+ assert_eq!(persistent.occluded(o,d,0.001,100.),fresh.occluded(o,d,0.001,100.));
+ }
+ }
+ }
+}
