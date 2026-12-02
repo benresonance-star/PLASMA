@@ -29,6 +29,9 @@ impl Node{
  fn refit_path(&mut self,ts:&[Triangle],path:&[bool],stats:&mut RefitStats){
  match self{Self::Leaf(b,ids)=>{debug_assert!(path.is_empty());*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;},Self::Branch(b,l,r)=>{if path[0]{r.refit_path(ts,&path[1..],stats)}else{l.refit_path(ts,&path[1..],stats)}*b=l.bounds().union(r.bounds());stats.branches+=1;}}
  }
+ fn quality_cost(&self)->f64{
+ match self{Self::Leaf(b,ids)=>b.area() as f64*ids.len() as f64,Self::Branch(b,l,r)=>b.area() as f64+l.quality_cost()+r.quality_cost()}
+ }
  fn bounds(&self)->Bounds{match self{Self::Leaf(b,_)|Self::Branch(b,_,_)=>*b}}
 
  fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>,binned:bool)->Self{
@@ -87,12 +90,14 @@ impl Node{
 }
 #[derive(Default,Debug,PartialEq,Eq)]
 pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
-pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>,objects:std::collections::BTreeMap<u32,Vec<usize>>}
+#[derive(Debug,Clone,Copy)]
+pub struct BvhQuality{pub baseline:f64,pub current:f64,pub ratio:Option<f64>,pub rebuild_recommended:bool}
+pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>,objects:std::collections::BTreeMap<u32,Vec<usize>>,baseline_cost:f64}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}Ok(Self{triangles,root,paths,objects})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}let baseline_cost=root.as_ref().map_or(0.,Node::quality_cost);Ok(Self{triangles,root,paths,objects,baseline_cost})
  }
  /// Refit unchanged triangle topology; caller must preserve triangle index identity.
  pub fn refit(&mut self,triangles:Vec<Triangle>)->Result<(),&'static str>{
@@ -102,6 +107,14 @@ impl Bvh{
  self.refit_validated(triangles);Ok(())
  }
  /// Apply indexed vertex edits atomically after validating the entire change set.
+ /// Explicit diagnostic; not called on the interactive edit path.
+ pub fn quality(&self,threshold:f64)->Result<BvhQuality,&'static str>{
+ if !threshold.is_finite()||threshold<=1.{return Err("invalid quality threshold")}
+ let current=self.root.as_ref().map_or(0.,Node::quality_cost);
+ let baseline=self.baseline_cost;
+ let ratio=if baseline>0.&&baseline.is_finite()&&current.is_finite(){Some(current/baseline)}else{None};
+ Ok(BvhQuality{baseline,current,ratio,rebuild_recommended:ratio.map_or(current>baseline||!current.is_finite(),|r|r>threshold)})
+ }
  pub fn object_triangles(&self,object:u32)->Option<&[usize]>{self.objects.get(&object).map(Vec::as_slice)}
  /// Translation of an existing renderer object; topology and identities remain unchanged.
  pub fn translate_object(&mut self,object:u32,delta:V)->Result<RefitStats,&'static str>{
@@ -172,6 +185,13 @@ impl Bvh{
  assert_eq!(tree.intersect([3.2,0.2,4.],ray,0.001,10.).unwrap().t,4.);
  tree.translate_object(42,[0.,0.,-2.]).unwrap();
  assert_eq!(tree.intersect([0.2,0.2,4.],ray,0.001,10.).unwrap().t,4.);
+ }
+ #[test]fn quality_degradation(){
+ let ts:Vec<_>=(0..128).map(|i|Triangle{vertices:[[i as f32*3.,0.,0.],[i as f32*3.+1.,0.,0.],[i as f32*3.,1.,0.]],material:0,object:i}).collect();
+ let mut b=Bvh::with_binned(ts,false).unwrap();assert_eq!(b.quality(1.5).unwrap().ratio,Some(1.));
+ b.translate_object(17,[10000.,0.,0.]).unwrap();assert!(b.quality(1.5).unwrap().rebuild_recommended);
+ b.translate_object(17,[-10000.,0.,0.]).unwrap();assert_eq!(b.quality(1.5).unwrap().ratio,Some(1.));
+ assert!(b.quality(f64::NAN).is_err());
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
