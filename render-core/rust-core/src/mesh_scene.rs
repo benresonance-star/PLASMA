@@ -32,13 +32,13 @@ impl MeshScene{
  face(&mut t,[-1.,0.,-1.],[1.,0.,1.],1,true,0,0);
  face(&mut t,[-0.35,2.,-0.35],[0.35,2.,0.35],1,false,3,1);
  face(&mut t,[-1.,0.,-1.],[1.,2.,-1.],2,true,0,2);
- for (i,mesh) in [crate::specimens::ribbon(0,10),crate::specimens::wedge(0,11),crate::specimens::leaf(0,12),crate::specimens::recessed(0,13)].into_iter().enumerate(){
+ for (i,mesh) in [crate::specimens::ribbon(4,10),crate::specimens::wedge(0,11),crate::specimens::leaf(0,12),crate::specimens::recessed(0,13)].into_iter().enumerate(){
  for mut tri in mesh{for p in &mut tri.vertices{p[0]=p[0]*0.36+if i%2==0{-0.5}else{0.35};p[1]=p[1]*0.36+0.4;p[2]=p[2]*0.36+if i<2{0.4}else{-0.5};}t.push(tri);}
  }
- Self{bvh:Bvh::new(t).unwrap(),materials:vec![([0.75;3],0.),([0.75;3],0.),([0.75;3],0.),([0.75;3],12.)]}
+ Self{bvh:Bvh::new(t).unwrap(),materials:vec![([0.75;3],0.),([0.75;3],0.),([0.75;3],0.),([0.75;3],12.),([0.22,0.08,0.035],0.)]}
  }
  pub fn hit(&self,o:V,d:V)->Hit{
- if let Some(h)=self.bvh.intersect(o,d,0.001,1e9){let(c,e)=self.materials[h.material as usize];Hit{t:h.t,n:h.normal,c,e,m:0}}else{Hit{t:1e9,n:[0.;3],c:[0.;3],e:0.,m:0}}
+ if let Some(h)=self.bvh.intersect(o,d,0.001,1e9){let(c,e)=self.materials[h.material as usize];Hit{t:h.t,n:if h.front{h.normal}else{crate::scene::scale(h.normal,-1.)},c,e,m:if h.material==4{4}else{0}}}else{Hit{t:1e9,n:[0.;3],c:[0.;3],e:0.,m:0}}
  }
 }
 #[cfg(test)]mod tests{
