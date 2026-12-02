@@ -5,19 +5,21 @@ use std::{collections::BTreeMap,sync::{Arc,atomic::{AtomicBool,AtomicUsize,Order
 pub struct Ticket{view:u64,serial:u64,generation:u64,pub start:u32,pub count:u32}
 pub struct Batch{pub ticket:Ticket,pub cancel:Arc<AtomicBool>}
 struct View{width:usize,height:usize,camera:u64,generation:u64,samples:u32,sum:Vec<V>,pending:Option<Batch>}
-pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64,active:Arc<AtomicUsize>,max_jobs:usize,pool:crate::worker_pool::Pool,foreground:Option<u64>}
+pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64,active:Arc<AtomicUsize>,max_jobs:usize,pool:crate::worker_pool::Pool,foreground:Option<u64>,maintenance:Option<Rebuild>,checked_revision:Option<SceneRevision>}
 struct JobPermit(Arc<AtomicUsize>);
 impl Drop for JobPermit{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
 pub struct RenderJob{ticket:Ticket,worker:std::sync::mpsc::Receiver<Option<Vec<V>>>,result:Option<Option<Vec<V>>>}
 impl RenderJob{pub fn ready(&mut self)->bool{if self.result.is_some(){return true}match self.worker.try_recv(){Ok(v)=>{self.result=Some(v);true},Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.result=Some(None);true},Err(_)=>false}}}
+#[derive(Debug,PartialEq,Eq)]
+pub enum Maintenance{Idle,Started,Running,Adopted,Discarded}
 pub struct Rebuild{revision:SceneRevision,worker:JoinHandle<Result<Bvh,&'static str>>}
 impl Service{
- pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0,active:Arc::new(AtomicUsize::new(0)),max_jobs:2,pool:crate::worker_pool::Pool::new(2,2),foreground:None}}
+ pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0,active:Arc::new(AtomicUsize::new(0)),max_jobs:2,pool:crate::worker_pool::Pool::new(2,2),foreground:None,maintenance:None,checked_revision:None}}
  pub fn scene(&self)->&DerivedScene{&self.scene}
  fn reset(v:&mut View){if let Some(b)=v.pending.take(){b.cancel.store(true,Ordering::Release);}v.generation=v.generation.checked_add(1).expect("generation exhausted");v.samples=0;v.sum.fill([0.;3]);}
  fn reset_all(&mut self){for v in self.views.values_mut(){Self::reset(v)}}
  pub fn apply(&mut self,c:ChangeSet)->Result<RefitStats,&'static str>{let stats=Arc::make_mut(&mut self.scene).apply(c)?;self.reset_all();Ok(stats)}
- pub fn replace_scene(&mut self,scene:DerivedScene){self.scene=Arc::new(scene);self.reset_all();}
+ pub fn replace_scene(&mut self,scene:DerivedScene){self.scene=Arc::new(scene);self.checked_revision=None;self.reset_all();}
  pub fn optical_revision(&mut self,lighting:u64,materials:u64,integrator:u64){if (lighting,materials,integrator)!=(self.lighting,self.materials,self.integrator){self.lighting=lighting;self.materials=materials;self.integrator=integrator;self.reset_all();}}
  pub fn configure(&mut self,id:u64,width:usize,height:usize,camera:u64)->Result<(),&'static str>{
  let n=width.checked_mul(height).filter(|&n|n>0&&n<=4194304).ok_or("invalid extent")?;
@@ -66,8 +68,22 @@ impl Service{
  let result=self.complete(b.ticket,&sums);if result.is_err(){self.cancel(b.ticket);}result
  }
  pub fn image(&self,id:u64)->Option<(u32,Vec<V>)>{let v=self.views.get(&id)?;Some((v.samples,v.sum.iter().map(|p|p.map(|x|x/v.samples.max(1) as f32)).collect()))}
- pub fn rebuild(&self,binned:bool)->Rebuild{let revision=self.scene.revision();let ts=self.scene.bvh().triangles().to_vec();Rebuild{revision,worker:std::thread::spawn(move||Bvh::with_binned(ts,binned))}}
- pub fn finish_rebuild(&mut self,r:Rebuild)->Result<bool,&'static str>{let b=r.worker.join().map_err(|_|"rebuild panic")??;Ok(Arc::make_mut(&mut self.scene).replace_acceleration(r.revision,b))}
+ pub fn rebuild(&self,binned:bool)->Rebuild{let revision=self.scene.revision();let snapshot=self.scene.clone();Rebuild{revision,worker:std::thread::spawn(move||Bvh::with_binned(snapshot.bvh().triangles().to_vec(),binned))}}
+ /// Call from an idle/maintenance tick, not the pointer event path.
+ pub fn maintain(&mut self,threshold:f64,binned:bool)->Result<Maintenance,&'static str>{
+ if !threshold.is_finite()||threshold<=1.{return Err("invalid quality threshold")}
+ if let Some(r)=self.maintenance.as_ref(){
+ if !r.ready(){return Ok(Maintenance::Running)}
+ let r=self.maintenance.take().unwrap();
+ return self.finish_rebuild(r).map(|ok|if ok{Maintenance::Adopted}else{self.checked_revision=None;Maintenance::Discarded})
+ }
+ let revision=self.scene.revision();
+ if self.checked_revision==Some(revision){return Ok(Maintenance::Idle)}
+ let quality=self.scene.bvh().quality(threshold)?;
+ self.checked_revision=Some(revision);
+ if quality.rebuild_recommended{self.maintenance=Some(self.rebuild(binned));Ok(Maintenance::Started)}else{Ok(Maintenance::Idle)}
+ }
+ pub fn finish_rebuild(&mut self,r:Rebuild)->Result<bool,&'static str>{let b=r.worker.join().map_err(|_|"rebuild panic")??;if r.revision!=self.scene.revision(){return Ok(false)}Ok(Arc::make_mut(&mut self.scene).replace_acceleration(r.revision,b))}
 }
 impl Rebuild{pub fn ready(&self)->bool{self.worker.is_finished()}}
 #[cfg(test)]mod tests{
@@ -94,6 +110,23 @@ impl Rebuild{pub fn ready(&self)->bool{self.worker.is_finished()}}
  assert_eq!(s.active_jobs(),2);assert!(s.launch(3,1,|_,_,_|[0.;3]).is_err());
  gate.wait();s.finish_job(j).unwrap();s.finish_job(k).unwrap();assert_eq!(s.active_jobs(),0);
  assert!(s.configure(4,2048,2048,1).is_err());
+ }
+ #[test]fn automatic_maintenance(){
+ let a=SceneRevision{branch:1,topology:1,geometry:1};
+ let ts:Vec<_>=(0..128).map(|i|Triangle{vertices:[[i as f32*3.,0.,0.],[i as f32*3.+1.,0.,0.],[i as f32*3.,1.,0.]],material:0,object:i}).collect();
+ let v=ts[17].vertices;let mut s=Service::new(DerivedScene::new(Bvh::with_binned(ts,false).unwrap(),a));
+ assert_eq!(s.maintain(1.5,false).unwrap(),Maintenance::Idle);
+ let b=SceneRevision{geometry:2,..a};
+ s.apply(ChangeSet{base:a,next:b,edits:vec![VertexEdit{object:17,triangle:17,vertices:v.map(|p|[p[0]+10000.,p[1],p[2]])}]}).unwrap();
+ assert_eq!(s.maintain(1.5,false).unwrap(),Maintenance::Started);
+ let c=SceneRevision{geometry:3,..a};s.apply(ChangeSet{base:b,next:c,edits:vec![VertexEdit{object:17,triangle:17,vertices:v}]}).unwrap();
+ while !s.maintenance.as_ref().unwrap().ready(){std::thread::yield_now()}
+ assert_eq!(s.maintain(1.5,false).unwrap(),Maintenance::Discarded);
+ assert_eq!(s.maintain(1.5,false).unwrap(),Maintenance::Idle);
+ let d=SceneRevision{geometry:4,..a};s.apply(ChangeSet{base:c,next:d,edits:vec![VertexEdit{object:17,triangle:17,vertices:v.map(|p|[p[0]+10000.,p[1],p[2]])}]}).unwrap();
+ assert_eq!(s.maintain(1.5,false).unwrap(),Maintenance::Started);
+ while !s.maintenance.as_ref().unwrap().ready(){std::thread::yield_now()}
+ assert_eq!(s.maintain(1.5,false).unwrap(),Maintenance::Adopted);assert_eq!(s.scene().bvh().quality(1.5).unwrap().ratio,Some(1.));
  }
  #[test]fn lifecycle(){
  let vertices=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]];let a=SceneRevision{branch:1,topology:1,geometry:1};
