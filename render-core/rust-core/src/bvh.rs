@@ -87,12 +87,12 @@ impl Node{
 }
 #[derive(Default,Debug,PartialEq,Eq)]
 pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
-pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>}
+pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>,objects:std::collections::BTreeMap<u32,Vec<usize>>}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}Ok(Self{triangles,root,paths})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}Ok(Self{triangles,root,paths,objects})
  }
  /// Refit unchanged triangle topology; caller must preserve triangle index identity.
  pub fn refit(&mut self,triangles:Vec<Triangle>)->Result<(),&'static str>{
@@ -102,6 +102,14 @@ impl Bvh{
  self.refit_validated(triangles);Ok(())
  }
  /// Apply indexed vertex edits atomically after validating the entire change set.
+ pub fn object_triangles(&self,object:u32)->Option<&[usize]>{self.objects.get(&object).map(Vec::as_slice)}
+ /// Translation of an existing renderer object; topology and identities remain unchanged.
+ pub fn translate_object(&mut self,object:u32,delta:V)->Result<RefitStats,&'static str>{
+ if delta.iter().any(|x|!x.is_finite()){return Err("nonfinite translation")}
+ let ids=self.objects.get(&object).ok_or("unknown object")?;
+ let edits:Vec<_>=ids.iter().map(|&i|(i,self.triangles[i].vertices.map(|v|std::array::from_fn(|k|v[k]+delta[k])))).collect();
+ self.refit_sparse(&edits)
+ }
  pub fn refit_sparse(&mut self,edits:&[(usize,[V;3])])->Result<RefitStats,&'static str>{
  let mut seen=std::collections::BTreeSet::new();
  for (i,v) in edits{if *i>=self.triangles.len()||!seen.insert(*i)||v.iter().flatten().any(|x|!x.is_finite()){return Err("invalid sparse edit")}}
@@ -150,6 +158,20 @@ impl Bvh{
  let stats=b.refit_sparse(&[(17,edited[17].vertices)]).unwrap();assert_eq!(stats.triangles,1);assert_eq!(stats.leaves,1);
  let fresh=Bvh::with_binned(edited,mode).unwrap();for i in 0..128{let o=[i as f32*3.+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(b.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)),fresh.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)));}
  assert_eq!(b.refit_sparse(&[(17,ts[17].vertices)]).unwrap().triangles,1);}
+ }
+ #[test]fn semantic_object_translation(){
+ let a=Triangle{vertices:[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],material:0,object:42};
+ let b=Triangle{vertices:[[1.,1.,0.],[0.,1.,0.],[1.,0.,0.]],material:0,object:42};
+ let c=Triangle{vertices:[[3.,0.,0.],[4.,0.,0.],[3.,1.,0.]],material:0,object:43};
+ let mut tree=Bvh::with_binned(vec![a,b,c],false).unwrap();
+ assert_eq!(tree.object_triangles(42),Some(&[0usize,1][..]));
+ assert!(tree.translate_object(99,[1.,0.,0.]).is_err());
+ assert!(tree.translate_object(42,[f32::NAN,0.,0.]).is_err());
+ assert_eq!(tree.translate_object(42,[0.,0.,2.]).unwrap().triangles,2);
+ let ray=[0.,0.,-1.];assert_eq!(tree.intersect([0.2,0.2,4.],ray,0.001,10.).unwrap().t,2.);
+ assert_eq!(tree.intersect([3.2,0.2,4.],ray,0.001,10.).unwrap().t,4.);
+ tree.translate_object(42,[0.,0.,-2.]).unwrap();
+ assert_eq!(tree.intersect([0.2,0.2,4.],ray,0.001,10.).unwrap().t,4.);
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
