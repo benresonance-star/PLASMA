@@ -7,7 +7,7 @@ fn grid(f:impl Fn(f32,f32)->V,nu:usize,nv:usize,material:u32,object:u32)->Vec<Tr
  for vertices in [[a,b,c],[a,c,d]]{out.push(Triangle{vertices,material,object});}
  }}out
 }
-pub fn ribbon(m:u32,id:u32)->Vec<Triangle>{grid(|u,v|{let x=2.*u-1.;[x,0.3*(x*4.).sin(),v-0.5]},64,16,m,id)}
+pub fn ribbon(m:u32,id:u32)->Vec<Triangle>{grid(|u,v|{let x=2.*u-1.;[x,0.3*(x*4.).sin(),v-0.5]},256,16,m,id)}
 pub fn leaf(m:u32,id:u32)->Vec<Triangle>{grid(|u,v|{let w=0.35*(std::f32::consts::PI*(0.01+0.98*u)).sin();let x=(2.*v-1.)*w;[x,0.12*(1.-x.abs()/w)+0.15*u*u,u]},48,16,m,id)}
 pub fn wedge(m:u32,id:u32)->Vec<Triangle>{
  let p=[[0.,0.,0.],[1.,0.,0.],[1.,0.,0.5],[0.,0.,0.5],[0.,0.02,0.],[1.,0.35,0.],[1.,0.35,0.5],[0.,0.02,0.5]];
