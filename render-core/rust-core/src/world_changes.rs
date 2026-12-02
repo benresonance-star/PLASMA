@@ -4,6 +4,7 @@ use crate::{bvh::{Bvh,RefitStats},scene::V};
 pub struct SceneRevision{pub branch:u64,pub topology:u64,pub geometry:u64}
 pub struct VertexEdit{pub object:u32,pub triangle:usize,pub vertices:[V;3]}
 pub struct ChangeSet{pub base:SceneRevision,pub next:SceneRevision,pub edits:Vec<VertexEdit>}
+#[derive(Clone)]
 pub struct DerivedScene{bvh:Bvh,revision:SceneRevision}
 impl DerivedScene{
  pub fn new(bvh:Bvh,revision:SceneRevision)->Self{Self{bvh,revision}}

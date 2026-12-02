@@ -11,6 +11,7 @@ impl Bounds{
  let pad=8.*f32::EPSILON;let lo=if lo.is_finite(){lo-lo.abs()*pad-f32::MIN_POSITIVE}else{lo};let hi=if hi.is_finite(){hi+hi.abs()*pad+f32::MIN_POSITIVE}else{hi};near=near.max(lo);far=far.min(hi);if far<near{return None}}}Some(near)
  }
 }
+#[derive(Clone)]
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
 impl Node{
  fn refit(&mut self,ts:&[Triangle])->Bounds{
@@ -92,6 +93,7 @@ impl Node{
 pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
 #[derive(Debug,Clone,Copy)]
 pub struct BvhQuality{pub baseline:f64,pub current:f64,pub ratio:Option<f64>,pub rebuild_recommended:bool}
+#[derive(Clone)]
 pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>,objects:std::collections::BTreeMap<u32,Vec<usize>>,baseline_cost:f64}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
