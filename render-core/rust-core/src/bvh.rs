@@ -18,6 +18,11 @@ impl Node{
  Self::Leaf(b,ids)=>{*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();*b},
  Self::Branch(b,l,r)=>{*b=l.refit(ts).union(r.refit(ts));*b}
  }}
+ fn refit_dirty(&mut self,ts:&[Triangle],dirty:&[bool],stats:&mut RefitStats)->bool{
+ match self{
+ Self::Leaf(b,ids)=>{if !ids.iter().any(|&i|dirty[i]){return false} *b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;true},
+ Self::Branch(b,l,r)=>{let a=l.refit_dirty(ts,dirty,stats);let c=r.refit_dirty(ts,dirty,stats);if a||c{*b=l.bounds().union(r.bounds());stats.branches+=1;true}else{false}}
+ }}
  fn bounds(&self)->Bounds{match self{Self::Leaf(b,_)|Self::Branch(b,_,_)=>*b}}
 
  fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>,binned:bool)->Self{
@@ -74,6 +79,8 @@ impl Node{
  }
  }
 }
+#[derive(Default,Debug,PartialEq,Eq)]
+pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
 pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
@@ -86,8 +93,13 @@ impl Bvh{
  if triangles.len()!=self.triangles.len(){return Err("triangle count changed")}
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
  if triangles.iter().zip(&self.triangles).any(|(a,b)|a.object!=b.object){return Err("object identity changed")}
- if let Some(root)=&mut self.root{root.refit(&triangles);}
- self.triangles=triangles;Ok(())
+ self.refit_validated(triangles);Ok(())
+ }
+ fn refit_validated(&mut self,triangles:Vec<Triangle>)->RefitStats{
+ let dirty:Vec<bool>=triangles.iter().zip(&self.triangles).map(|(a,b)|a.vertices!=b.vertices).collect();
+ let mut stats=RefitStats{triangles:dirty.iter().filter(|&&x|x).count(),..Default::default()};
+ if stats.triangles>0{if let Some(root)=&mut self.root{root.refit_dirty(&triangles,&dirty,&mut stats);}}
+ self.triangles=triangles;stats
  }
  pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{self.root.as_ref().is_some_and(|r|r.blocked(&self.triangles,o,d,min,max))}
  pub fn intersect(&self,o:V,d:V,min:f32,max:f32)->Option<TriangleHit>{let mut best=None;if let Some(root)=&self.root{root.query(&self.triangles,o,d,min,max,&mut best)}best.map(|(_,h)|h)}
@@ -106,5 +118,14 @@ impl Bvh{
  assert!(b.occluded([5.2,0.2,1.],[0.,0.,-1.],0.001,10.));
  }
  #[test]fn conservative_slab_boundary(){let b=Bounds{lo:[0.,0.,1.],hi:[1.,1.,1.]};let t=1f32;assert!(b.hit([0.5,0.5,0.],[0.,0.,1.],0.001,f32::from_bits(t.to_bits()-1)));assert!(!b.hit([0.5,0.5,0.],[0.,0.,1.],0.001,0.9));}
+ #[test]fn dirty_refit_counts(){
+ let ts:Vec<_>=(0..128).map(|i|Triangle{vertices:[[i as f32*3.,0.,0.],[i as f32*3.+1.,0.,0.],[i as f32*3.,1.,0.]],material:0,object:i}).collect();
+ let mut b=Bvh::with_binned(ts.clone(),false).unwrap();
+ assert_eq!(b.refit_validated(ts.clone()),RefitStats::default());
+ let mut edited=ts.clone();for v in &mut edited[17].vertices{v[2]+=2.;}
+ let stats=b.refit_validated(edited.clone());assert_eq!(stats.triangles,1);assert_eq!(stats.leaves,1);assert!(stats.branches>0);
+ let fresh=Bvh::with_binned(edited,false).unwrap();
+ for i in 0..128{let o=[i as f32*3.+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(b.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)),fresh.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)));}
+ }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
