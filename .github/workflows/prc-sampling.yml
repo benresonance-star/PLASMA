@@ -1,0 +1,53 @@
+name: PRC sampling qualification
+on:
+  push:
+    branches: [render-core/sampling-lab]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/prc-sampling.yml']
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: render-core/rust-core
+        run: |
+          cargo test
+          cargo build --release --bin render
+          python -m pip install Pillow numpy
+          export PRC_SIZE=256 PRC_SPECIMEN=0 PRC_LIGHT=strip PRC_MATERIAL_ONLY=1 PRC_EV=0 PRC_HDR=1
+          for rough in 0.08 0.35; do
+            export PRC_ROUGHNESS=$rough
+            PRC_SPP=512 target/release/render --lab
+            cp material.ppm reference-$rough.ppm
+            cp material-linear.f32 reference-$rough.f32
+            for spp in 8 32 128; do
+              PRC_SPP=$spp target/release/render --lab
+              cp material.ppm ndf-$rough-$spp.ppm
+              cp material-linear.f32 ndf-$rough-$spp.f32
+              PRC_VNDF=1 PRC_SPP=$spp target/release/render --lab
+              cp material.ppm vndf-$rough-$spp.ppm
+              cp material-linear.f32 vndf-$rough-$spp.f32
+            done
+          done
+          python - <<'PY'
+          import glob,json,numpy as np
+          from PIL import Image
+          report={}
+          for p in glob.glob('*.ppm'):
+              Image.open(p).save(p[:-4]+'.png')
+              if p.startswith(('ndf-','vndf-')):
+                  a=np.fromfile(p[:-4]+'.f32',dtype='<f4')
+                  b=np.fromfile('reference-'+p.split('-')[1]+'.f32',dtype='<f4')
+                  assert np.isfinite(a).all()
+                  report[p]={'linear_rmse':float(np.sqrt(np.mean((a-b)**2))), 'mean_bias':float(np.mean(a-b))}
+          open('sampling-quality.json','w').write(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-sampling-comparison
+          path: |
+            render-core/rust-core/*.png
+            render-core/rust-core/sampling-quality.json
+            render-core/rust-core/performance.jsonl
