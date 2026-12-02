@@ -21,3 +21,37 @@ fn distant_visibility_after_local_edit(){
  assert!(incremental.occluded(origin,direction,0.001,100.));
  }
 }
+
+#[test]
+fn long_shadow_visibility(){
+ let t=Triangle{vertices:[[10.,0.,-2.],[10.,4.,-2.],[10.,0.,2.]],material:0,object:1};
+ let mut moved=t.clone();for v in &mut moved.vertices{v[2]+=10.;}
+ for binned in [false,true]{
+ let mut b=Bvh::with_binned(vec![t.clone()],binned).unwrap();
+ let o=[0.,0.1,0.];let d=[1.,0.05,0.];
+ assert!(b.occluded(o,d,0.001,100.));
+ b.refit(vec![moved.clone()]).unwrap();
+ let fresh=Bvh::with_binned(vec![moved.clone()],binned).unwrap();
+ assert!(!b.occluded(o,d,0.001,100.));
+ assert_eq!(b.occluded(o,d,0.001,100.),fresh.occluded(o,d,0.001,100.));
+ }
+}
+#[test]
+fn reflected_ray_sees_off_axis_edit(){
+ // Camera ray strikes a diagonal mirror at (2,0,0), reflecting toward +Y.
+ let mirror=Triangle{vertices:[[1.,-1.,-2.],[3.,1.,-2.],[2.,0.,2.]],material:0,object:1};
+ let target=Triangle{vertices:[[1.,5.,-1.],[3.,5.,-1.],[2.,5.,2.]],material:0,object:2};
+ let mut moved=target.clone();for v in &mut moved.vertices{v[0]+=10.;}
+ for binned in [false,true]{
+ let mut b=Bvh::with_binned(vec![mirror.clone(),target.clone()],binned).unwrap();
+ let d=[1.,0.,0.];let h=b.intersect([0.,0.,0.],d,0.001,100.).unwrap();assert_eq!(h.object,1);
+ let n=h.normal;let dot=d[0]*n[0]+d[1]*n[1]+d[2]*n[2];
+ let reflected=std::array::from_fn(|i|d[i]-2.*dot*n[i]);
+ let o=[2.,0.002,0.];
+ assert_eq!(b.intersect(o,reflected,0.001,100.).unwrap().object,2);
+ b.refit(vec![mirror.clone(),moved.clone()]).unwrap();
+ let fresh=Bvh::with_binned(vec![mirror.clone(),moved.clone()],binned).unwrap();
+ assert!(b.intersect(o,reflected,0.001,100.).is_none());
+ assert_eq!(b.intersect(o,reflected,0.001,100.).map(|h|h.object),fresh.intersect(o,reflected,0.001,100.).map(|h|h.object));
+ }
+}
