@@ -40,3 +40,5 @@ pub mod mesh_scene;
 pub mod specimens;
 
 pub mod optics;
+
+pub mod denoise;

@@ -38,7 +38,7 @@ jobs:
         working-directory: render-core/rust-core
         run: |
           for rough in 0.05 0.15 0.35 0.65; do
-            PRC_LIGHT=strip PRC_SPECIMEN=0 PRC_SIZE=512 PRC_SPP=128 PRC_ROUGHNESS=$rough PRC_EV=0 target/release/render --lab
+            PRC_MATERIAL_ONLY=1 PRC_LIGHT=strip PRC_SPECIMEN=0 PRC_SIZE=512 PRC_SPP=128 PRC_ROUGHNESS=$rough PRC_EV=0 target/release/render --lab
             python -c "from PIL import Image; Image.open('material.ppm').save('roughness-$rough.png')"
           done
       - name: CPU performance qualification

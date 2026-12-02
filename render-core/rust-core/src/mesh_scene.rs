@@ -46,6 +46,7 @@ impl MeshScene{
  }
  Self{bvh:Bvh::new(t).unwrap(),materials:vec![([0.75;3],0.),([0.75;3],0.),([0.75;3],0.),([0.75;3],12.),([0.22,0.08,0.035],0.)],ribbon_transform}
  }
+ pub fn occluded(&self,o:V,d:V,max:f32)->bool{self.bvh.occluded(o,d,0.001,max)}
  pub fn hit(&self,o:V,d:V)->Hit{
  if let Some(h)=self.bvh.intersect(o,d,0.001,1e9){let(c,e)=self.materials[h.material as usize];let ng=if h.front{h.normal}else{crate::scene::scale(h.normal,-1.)};let mut n=ng;
  if h.object==10&&ng[1].abs()>0.4{if let Some((x,s,center))=self.ribbon_transform{let px=(o[0]+d[0]*h.t-x)/s+center;let mut u=px;let side=h.normal[1].signum();for _ in 0..5{let slope=1.2*(4.*u).cos();u=px+side*0.018*slope/(1.+slope*slope).sqrt();}let candidate=crate::scene::normalize([-1.2*(4.*u).cos(),1.,0.]);let candidate=crate::scene::scale(candidate,ng[1].signum());if crate::scene::dot(candidate,ng)>0.99&&crate::scene::dot(candidate,d)<0.{n=candidate;}}}

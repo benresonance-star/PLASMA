@@ -18,7 +18,7 @@ fn coat_eval(n:V,wo:V,wi:V,c:V,rough:f32,coated:bool)->(V,f32){
  let spec=f*d*g(nv)*g(nl)/(4.*nv*nl);
  (add(scale(c,(1.-fi)*(1.-fo)/pi),[spec;3]),0.5*nl/pi+0.5*d*nh/(4.*vh))
 }
-fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32)->V{
+fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32)->V{
  let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let pi=std::f32::consts::PI;
  for b in 0..8{
  let h=hit(o,v);if h.t>1e8{break}
@@ -28,7 +28,7 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32
  o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
  let lp=[light[0]+(2.*r.next_f32()-1.)*light[3],light[1],light[2]+(2.*r.next_f32()-1.)*light[4]];
  let d=add(lp,scale(o,-1.));let dist=dot(d,d).sqrt();let dir=scale(d,1./dist);let nl=dot(n,dir);
- if nl>0.&&dot(h.ng,dir)>0.&&dir[1]>0.&&hit(o,dir).t>=dist-0.003{
+ if nl>0.&&dot(h.ng,dir)>0.&&dir[1]>0.&&!blocked(o,dir,dist-0.003){
  let pdf=light_pdf(dist,dir[1],light);let (f,p)=coat_eval(n,wo,dir,c,rough,coated);
  l=add(l,scale(mul(th,f),12.*nl/pdf*power(pdf,p)));
  }
@@ -57,32 +57,34 @@ fn main()->std::io::Result<()>{
  let build_seconds=build_start.elapsed().as_secs_f64();
  let use_mesh=std::env::args().any(|a|a=="--mesh");
  let hit=|o,v|if use_mesh||lab{mesh.hit(o,v)}else{cornell(o,v)};
+ let blocked=|o,v,max|if use_mesh||lab{mesh.occluded(o,v,max)}else{cornell(o,v).t<max};
  let workers=std::env::var("PRC_THREADS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&n|n>0).unwrap_or_else(||std::thread::available_parallelism().map_or(1,|n|n.get())).min(n);
  let progressive=std::env::args().any(|a|a=="--progressive");
  let passes=if progressive{let mut p=vec![4,16,64];p.retain(|&x|x<spp);p.push(spp);p}else{vec![spp]};
- for spp in passes{for white in [false,true]{
+ for white in [false,true]{if white&&std::env::var_os("PRC_MATERIAL_ONLY").is_some(){continue} let mut accumulation=vec![plasma_render_core::denoise::Pixel::default();n*n];for &spp in &passes{
  let start=std::time::Instant::now();
  let mut pixels=vec![0u8;n*n*3];
  let rows=(n+workers-1)/workers;
  let totals=std::sync::Mutex::new((0u64,0u64));
- std::thread::scope(|scope|{for (chunk,buf) in pixels.chunks_mut(rows*n*3).enumerate(){let hit=&hit;let totals=&totals;scope.spawn(move ||{
- let rays=std::cell::Cell::new(0u64);let mut samples=0u64;
+ std::thread::scope(|scope|{for (chunk,(buf,acc)) in pixels.chunks_mut(rows*n*3).zip(accumulation.chunks_mut(rows*n)).enumerate(){let hit=&hit;let blocked=&blocked;let totals=&totals;scope.spawn(move ||{
+ let rays=std::cell::Cell::new(0u64);let mut samples=0u64;let counted_blocked=|o,v,max|{rays.set(rays.get()+1);blocked(o,v,max)};
  let counted_hit=|o,v|{rays.set(rays.get()+1);hit(o,v)};
  for (local,pixel) in buf.chunks_exact_mut(3).enumerate(){let y=chunk*rows+local/n;let x=local%n;
 
 
- let mut sum=[0.;3];let mut count=0u32;let mut mean=0.;let mut m2=0.;for frame in 0..spp{
+ let state=&mut acc[local];let initial=state.count;let mut sum=state.sum;let mut count=state.count;let mut mean=state.mean;let mut m2=state.m2;for frame in count..spp{
  let mut r=Rng(((y*n+x) as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));
  let uv=[(x as f32+r.next_f32())/n as f32*2.-1.,(y as f32+r.next_f32())/n as f32*2.-1.];
  let(o,v)=if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
- let sample=trace(&counted_hit,o,v,&mut r,white,light,rough);sum=add(sum,sample);count+=1;
+ let sample=trace(&counted_hit,&counted_blocked,o,v,&mut r,white,light,rough);sum=add(sum,sample);count+=1;
  let lum=dot(sample,[0.272229,0.674082,0.053689]);let delta=lum-mean;mean+=delta/count as f32;m2+=delta*(lum-mean);
  if adaptive&&count>=32&&count%8==0{let se=(m2/((count-1) as f32*count as f32)).sqrt();if se<0.005+0.03*mean.abs(){break}}
  }
- let p=rgb(scale(sum,exposure/count as f32)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8});pixel.copy_from_slice(&p);samples+=count as u64;
+ let p=rgb(scale(sum,exposure/count as f32)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8});pixel.copy_from_slice(&p);state.sum=sum;state.count=count;state.mean=mean;state.m2=m2;samples+=(count-initial) as u64;
  }
  let mut t=totals.lock().unwrap();t.0+=samples;t.1+=rays.get();
  });}});
+ if std::env::var_os("PRC_HDR").is_some(){let mut f=File::create(if white{"white-linear.f32"}else{"material-linear.f32"})?;for a in &accumulation{for v in a.sum{f.write_all(&(v/a.count.max(1) as f32).to_le_bytes())?;}}}
  let seconds=start.elapsed().as_secs_f64();let (samples,rays)=totals.into_inner().unwrap();
  let mut metrics=std::fs::OpenOptions::new().create(true).append(true).open("performance.jsonl")?;
  writeln!(metrics,r#"{{"width":{},"height":{},"white":{},"spp_limit":{},"workers":{},"build_seconds":{},"render_seconds":{},"samples":{},"rays":{},"samples_per_second":{},"rays_per_second":{},"roughness":{},"adaptive":{},"lab":{}}}"#,n,n,white,spp,workers,build_seconds,seconds,samples,rays,samples as f64/seconds,rays as f64/seconds,rough,adaptive,lab)?;
