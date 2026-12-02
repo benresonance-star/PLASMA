@@ -1,0 +1,33 @@
+{
+  "id": "RL11-ELY-LC1",
+  "status": "source-identified-not-ingested",
+  "source": {
+    "doi": "10.5284/1091405",
+    "catalog": "https://archaeologydataservice.ac.uk/archives/collections/view/1004515/downloads.cfm?group=3037",
+    "citation": "Webb, Duffy, Hillson, Peterson (2022), Laser Scan Data from Ely Cathedral, Ely, Cambridgeshire 2016, Archaeology Data Service",
+    "license": "CC-BY-4.0",
+    "copyright": "Dr Nicholas Webb unless otherwise stated",
+    "filename": "TtP_Ely_mesh_model_Lady_Chapel_LC1.obj",
+    "approxMB": 128,
+    "sha256": null
+  },
+  "coverage": "Lady Chapel vault section; not verified as enclosed interior",
+  "units": null,
+  "axis": null,
+  "photographs": [],
+  "lodTargets": [
+    50000,
+    250000,
+    1000000
+  ],
+  "gates": [
+    "verify file-specific rights",
+    "download and checksum",
+    "inspect bounds, units, axis, topology and coverage",
+    "generate measured LODs",
+    "freeze cameras and lighting",
+    "render clay with CPU and Cycles",
+    "register independently licensed photographs"
+  ],
+  "production": false
+}
