@@ -11,9 +11,30 @@ impl Bounds{
 }
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
 impl Node{
- fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>)->Self{
+ fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>,binned:bool)->Self{
  let b=ids.iter().map(|&i|bounds[i]).reduce(Bounds::union).unwrap();
  if ids.len()<=4{return Self::Leaf(b,ids)}
+ if binned{
+ const N:usize=16;
+ let mut best=(f32::INFINITY,0usize,0usize,0f32,0f32);
+ for axis in 0..3{
+ let lo=ids.iter().map(|&i|centers[i][axis]).fold(f32::INFINITY,f32::min);
+ let hi=ids.iter().map(|&i|centers[i][axis]).fold(f32::NEG_INFINITY,f32::max);
+ let span=hi-lo;if !span.is_finite()||span<=0.{continue}
+ let bin=|i:usize|(((centers[i][axis]-lo)/span*N as f32) as usize).min(N-1);
+ let mut bins=[None::<Bounds>;N];let mut counts=[0usize;N];
+ for &i in &ids{let k=bin(i);counts[k]+=1;bins[k]=Some(bins[k].map_or(bounds[i],|b|b.union(bounds[i])));}
+ for k in 1..N{
+ let a=counts[..k].iter().sum::<usize>();let c=ids.len()-a;if a==0||c==0{continue}
+ let l=bins[..k].iter().flatten().copied().reduce(Bounds::union).unwrap();
+ let r=bins[k..].iter().flatten().copied().reduce(Bounds::union).unwrap();
+ let cost=l.area()*a as f32+r.area()*c as f32;
+ if cost<best.0{best=(cost,axis,k,lo,span);}
+ }}
+ let split=if best.0.is_finite(){let (_,axis,k,lo,span)=best;let bin=|i:usize|(((centers[i][axis]-lo)/span*N as f32) as usize).min(N-1);let (left,right):(Vec<_>,Vec<_>)=ids.iter().copied().partition(|&i|bin(i)<k);if left.is_empty()||right.is_empty(){None}else{Some((left,right))}}else{None};
+ let (left,right)=split.unwrap_or_else(||{let right=ids.split_off(ids.len()/2);(ids,right)});
+ return Self::Branch(b,Box::new(Self::build(bounds,centers,left,true)),Box::new(Self::build(bounds,centers,right,true)));
+ }
  let mut best=(f32::INFINITY,ids.clone(),ids.len()/2);
  for axis in 0..3{
  let mut order=ids.clone();order.sort_by(|&a,&c|{centers[a][axis].total_cmp(&centers[c][axis]).then(a.cmp(&c))});
@@ -25,7 +46,7 @@ impl Node{
  if let Some(i)=axis_split{best=(axis_cost,order,i);}
  }
  ids=best.1;let right=ids.split_off(best.2);
- Self::Branch(b,Box::new(Self::build(bounds,centers,ids)),Box::new(Self::build(bounds,centers,right)))
+ Self::Branch(b,Box::new(Self::build(bounds,centers,ids,false)),Box::new(Self::build(bounds,centers,right,false)))
  }
  fn blocked(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32)->bool{match self{Self::Leaf(b,ids)=>b.hit(o,d,min,max)&&ids.iter().any(|&i|ts[i].intersect(o,d,min,max).is_some()),Self::Branch(b,l,r)=>b.hit(o,d,min,max)&&(l.blocked(ts,o,d,min,max)||r.blocked(ts,o,d,min,max))}}
  fn query(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
@@ -38,15 +59,16 @@ impl Node{
 }
 pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>}
 impl Bvh{
- pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{
+ pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
+ pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect()))}};Ok(Self{triangles,root})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};Ok(Self{triangles,root})
  }
  pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{self.root.as_ref().is_some_and(|r|r.blocked(&self.triangles,o,d,min,max))}
  pub fn intersect(&self,o:V,d:V,min:f32,max:f32)->Option<TriangleHit>{let mut best=None;if let Some(root)=&self.root{root.query(&self.triangles,o,d,min,max,&mut best)}best.map(|(_,h)|h)}
 }
 #[cfg(test)]mod tests{
  use super::*;use crate::Rng;
- #[test]fn parity(){let mut r=Rng(42);let ts:Vec<_>=(0..256).map(|i|{let x=r.next_f32()*4.;let y=r.next_f32()*4.;let z=r.next_f32()*4.;Triangle{vertices:[[x,y,z],[x+0.3,y,z],[x,y+0.3,z]],material:0,object:i}}).collect();let b=Bvh::new(ts.clone()).unwrap();for _ in 0..4096{let o=[r.next_f32()*4.,r.next_f32()*4.,5.];let d=[0.,0.,-1.];let brute=ts.iter().filter_map(|t|t.intersect(o,d,0.001,100.)).min_by(|a,b|a.t.total_cmp(&b.t).then(a.object.cmp(&b.object)));let h=b.intersect(o,d,0.001,100.);assert_eq!(b.occluded(o,d,0.001,100.),brute.is_some());assert_eq!(h.map(|h|(h.t,h.object)),brute.map(|h|(h.t,h.object)));}}
+ #[test]fn parity(){let mut r=Rng(42);let ts:Vec<_>=(0..256).map(|i|{let x=r.next_f32()*4.;let y=r.next_f32()*4.;let z=r.next_f32()*4.;Triangle{vertices:[[x,y,z],[x+0.3,y,z],[x,y+0.3,z]],material:0,object:i}}).collect();let b=Bvh::with_binned(ts.clone(),false).unwrap();let fast=Bvh::with_binned(ts.clone(),true).unwrap();for _ in 0..4096{let o=[r.next_f32()*4.,r.next_f32()*4.,5.];let d=[0.,0.,-1.];let brute=ts.iter().filter_map(|t|t.intersect(o,d,0.001,100.)).min_by(|a,b|a.t.total_cmp(&b.t).then(a.object.cmp(&b.object)));let h=b.intersect(o,d,0.001,100.);assert_eq!(fast.occluded(o,d,0.001,100.),brute.is_some());assert_eq!(fast.intersect(o,d,0.001,100.).map(|h|(h.t,h.object)),brute.as_ref().map(|h|(h.t,h.object)));assert_eq!(b.occluded(o,d,0.001,100.),brute.is_some());assert_eq!(h.map(|h|(h.t,h.object)),brute.map(|h|(h.t,h.object)));}}
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
