@@ -11,21 +11,21 @@ impl Bounds{
 }
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
 impl Node{
- fn build(ts:&[Triangle],mut ids:Vec<usize>)->Self{
- let b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();
+ fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>)->Self{
+ let b=ids.iter().map(|&i|bounds[i]).reduce(Bounds::union).unwrap();
  if ids.len()<=4{return Self::Leaf(b,ids)}
  let mut best=(f32::INFINITY,ids.clone(),ids.len()/2);
  for axis in 0..3{
- let mut order=ids.clone();order.sort_by(|&a,&c|{let center=|i:usize|ts[i].vertices.iter().map(|v|v[axis]).sum::<f32>();center(a).total_cmp(&center(c)).then(a.cmp(&c))});
- let n=order.len();let mut prefix=vec![Bounds::of(&ts[order[0]]);n];let mut suffix=vec![Bounds::of(&ts[order[n-1]]);n];
- for i in 1..n{prefix[i]=prefix[i-1].union(Bounds::of(&ts[order[i]]));}
- for i in (0..n-1).rev(){suffix[i]=suffix[i+1].union(Bounds::of(&ts[order[i]]));}
+ let mut order=ids.clone();order.sort_by(|&a,&c|{centers[a][axis].total_cmp(&centers[c][axis]).then(a.cmp(&c))});
+ let n=order.len();let mut prefix=vec![bounds[order[0]];n];let mut suffix=vec![bounds[order[n-1]];n];
+ for i in 1..n{prefix[i]=prefix[i-1].union(bounds[order[i]]);}
+ for i in (0..n-1).rev(){suffix[i]=suffix[i+1].union(bounds[order[i]]);}
  let mut axis_cost=best.0;let mut axis_split=None;
  for i in 1..n{let cost=prefix[i-1].area()*i as f32+suffix[i].area()*(n-i) as f32;if cost<axis_cost{axis_cost=cost;axis_split=Some(i);}}
  if let Some(i)=axis_split{best=(axis_cost,order,i);}
  }
  ids=best.1;let right=ids.split_off(best.2);
- Self::Branch(b,Box::new(Self::build(ts,ids)),Box::new(Self::build(ts,right)))
+ Self::Branch(b,Box::new(Self::build(bounds,centers,ids)),Box::new(Self::build(bounds,centers,right)))
  }
  fn blocked(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32)->bool{match self{Self::Leaf(b,ids)=>b.hit(o,d,min,max)&&ids.iter().any(|&i|ts[i].intersect(o,d,min,max).is_some()),Self::Branch(b,l,r)=>b.hit(o,d,min,max)&&(l.blocked(ts,o,d,min,max)||r.blocked(ts,o,d,min,max))}}
  fn query(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
@@ -40,7 +40,7 @@ pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{Some(Node::build(&triangles,(0..triangles.len()).collect()))};Ok(Self{triangles,root})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect()))}};Ok(Self{triangles,root})
  }
  pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{self.root.as_ref().is_some_and(|r|r.blocked(&self.triangles,o,d,min,max))}
  pub fn intersect(&self,o:V,d:V,min:f32,max:f32)->Option<TriangleHit>{let mut best=None;if let Some(root)=&self.root{root.query(&self.triangles,o,d,min,max,&mut best)}best.map(|(_,h)|h)}
