@@ -26,7 +26,7 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool)->V{
  }l
 }
 fn main()->std::io::Result<()>{
- let n=1024usize;let spp=std::env::var("PRC_SPP").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(64).clamp(1,4096);
+ let n=std::env::var("PRC_SIZE").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(1024).clamp(64,2048);let spp=std::env::var("PRC_SPP").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(64).clamp(1,4096);
  let adaptive=std::env::args().any(|a|a=="--adaptive");
  let lab=std::env::args().any(|a|a=="--lab");
  let mesh=if lab{plasma_render_core::mesh_scene::MeshScene::laboratory()}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
