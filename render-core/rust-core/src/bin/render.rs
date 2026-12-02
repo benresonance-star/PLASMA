@@ -175,4 +175,23 @@ mod persistent_optical_tests{
  s.apply(ChangeSet{base:b,next:SceneRevision{geometry:3,..a},edits:vec![VertexEdit{object:1,triangle:0,vertices}]}).unwrap();s.render_batch(1,4,sample).unwrap();s.render_batch(1,4,sample).unwrap();assert_eq!(s.image(1).unwrap(),original);
  eprintln!("persistent optical fixture elapsed seconds={:.6}",start.elapsed().as_secs_f64());
  }
+
+ #[test]fn flat_optical_transaction_parity(){
+ use plasma_render_core::{surface_map::{SurfaceMap,Element,Surface},world_adapter::ElementUpdate};
+ let a=SceneRevision{branch:1,topology:1,geometry:1};let b=SceneRevision{geometry:2,..a};let c=SceneRevision{geometry:3,..a};
+ let v=[[-4.,0.,-4.],[4.,0.,-4.],[-4.,0.,4.]];
+ let elements=vec![Element{id:"slab".into(),surfaces:vec![Surface{id:"top".into(),assembly:Some("floor".into()),material:"neutral".into(),triangles:vec![v]}]}];
+ let (_,adapter,scene)=SurfaceMap::snapshot(a,elements,vec!["neutral".into()]).unwrap();
+ let mut s=Service::new(scene);s.configure(1,16,16,1).unwrap();
+ let render=|scene:&DerivedScene,flat:bool|{let f=scene.bvh().flat_snapshot();let mut out=Vec::new();for i in 0..256{let mut sum=[0.;3];for frame in 0..8{
+ let hit=|o,d|match if flat{f.intersect(o,d,0.001,1e9)}else{scene.bvh().intersect(o,d,0.001,1e9)}{Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};Hit{t:h.t,n,ng:n,c:[0.75;3],e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
+ let blocked=|o,d,max|if flat{f.occluded(o,d,0.001,max)}else{scene.bvh().occluded(o,d,0.001,max)};
+ let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let d=normalize([(i%16)as f32*0.05-0.4,-1.,(i/16)as f32*0.05-0.4]);let q=trace(&hit,&blocked,[0.,2.,0.],d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true);for k in 0..3{sum[k]+=q[k];}
+ }out.push(sum);}out};
+ let original=render(s.scene(),false);assert_eq!(original,render(s.scene(),true));
+ let update=|vertices|vec![ElementUpdate{id:"slab".into(),vertices:vec![vertices]}];
+ s.apply(adapter.transaction(a,b,update(v.map(|p|[p[0]+20.,p[1],p[2]]))).unwrap()).unwrap();
+ let edited=render(s.scene(),false);assert_ne!(original,edited);assert_eq!(edited,render(s.scene(),true));
+ s.apply(adapter.transaction(b,c,update(v)).unwrap()).unwrap();assert_eq!(original,render(s.scene(),true));assert_eq!(original,render(s.scene(),false));
+ }
 }
