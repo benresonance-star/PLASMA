@@ -36,3 +36,5 @@ pub mod triangle;
 pub mod bvh;
 
 pub mod mesh_scene;
+
+pub mod specimens;
