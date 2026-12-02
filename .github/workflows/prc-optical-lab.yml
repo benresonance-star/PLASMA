@@ -23,6 +23,12 @@ jobs:
               python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
             )
           done
+          mkdir -p evidence/refit
+          (
+            cd evidence/refit
+            timeout 240 env PRC_OBJ=../closed.obj PRC_REFIT_OBJ=../open.obj PRC_EYE=3,1.5,2 PRC_TARGET=0,1.2,0 PRC_SIZE=512 PRC_SPP=64 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 PRC_SKY_MIS=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> render.log
+            python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+          )
           python - <<'PY'
           import numpy as np,json
           a,b=[np.fromfile('evidence/'+s+'/material-linear.f32',dtype='<f4').reshape(-1,3) for s in ('closed','open')]
@@ -35,8 +41,13 @@ jobs:
           for name,(x,y,X,Y) in regions.items():
               c,d=float(la[y:Y,x:X].mean()),float(lb[y:Y,x:X].mean())
               result['stationary_image_regions'][name]={'closed':c,'open':d,'ratio':d/c if c>0 else None,'pixel_bounds':[x,y,X,Y]}
+          refit=np.fromfile('evidence/refit/material-linear.f32',dtype='<f4').reshape(-1,3)
+          assert refit.shape==b.shape and np.isfinite(refit).all()
+          result['refit_max_abs']=float(np.max(np.abs(refit-b)))
+          result['refit_byte_identical']=refit.tobytes()==b.tobytes()
           open('evidence/comparison.json','w').write(json.dumps(result,indent=2))
           PY
+          cmp evidence/open/material-linear.f32 evidence/refit/material-linear.f32
       - uses: actions/upload-artifact@v4
         if: always()
         with:
