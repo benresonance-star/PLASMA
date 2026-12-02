@@ -25,9 +25,10 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool)->V{
 fn main()->std::io::Result<()>{
  let n=1024usize;let spp=std::env::var("PRC_SPP").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(64).clamp(1,4096);
  let adaptive=std::env::args().any(|a|a=="--adaptive");
- let mesh=plasma_render_core::mesh_scene::MeshScene::cornell();
+ let lab=std::env::args().any(|a|a=="--lab");
+ let mesh=if lab{plasma_render_core::mesh_scene::MeshScene::laboratory()}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
  let use_mesh=std::env::args().any(|a|a=="--mesh");
- let hit=|o,v|if use_mesh{mesh.hit(o,v)}else{cornell(o,v)};
+ let hit=|o,v|if use_mesh||lab{mesh.hit(o,v)}else{cornell(o,v)};
  let workers=std::env::var("PRC_THREADS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&n|n>0).unwrap_or_else(||std::thread::available_parallelism().map_or(1,|n|n.get())).min(n);
  let progressive=std::env::args().any(|a|a=="--progressive");
  let passes=if progressive{let mut p=vec![4,16,64];p.retain(|&x|x<spp);p.push(spp);p}else{vec![spp]};
