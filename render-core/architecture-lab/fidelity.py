@@ -1,0 +1,32 @@
+"""Compare matched linear HDR buffers; reference convergence is reported, not assumed."""
+import json,sys
+from pathlib import Path
+import numpy as np
+root=Path(sys.argv[1])
+def load(p):
+    a=np.fromfile(p,dtype='<f4').reshape(192,256,3).astype(np.float64)
+    assert np.isfinite(a).all(),p
+    return a
+def metrics(a,b):
+    w=np.array([.2722287,.6740818,.0536895])
+    x,y=a@w,b@w
+    scale=max(float(np.sqrt(np.mean(b*b))),1e-12)
+    regions=[]
+    for i in range(0,192,32):
+        for j in range(0,256,32):
+            u,v=x[i:i+32,j:j+32],y[i:i+32,j:j+32]
+            regions.append(float(abs(u.mean()-v.mean())/max(abs(v.mean()),.001)))
+    return dict(relative_hdr_rmse=float(np.sqrt(np.mean((a-b)**2))/scale),
+        luminance_bias=float((x.mean()-y.mean())/max(abs(y.mean()),1e-12)),
+        regional_relative_error_p95=float(np.percentile(regions,95)),
+        gradient_rmse=float(np.sqrt(np.mean((np.diff(x,axis=1)-np.diff(y,axis=1))**2)+np.mean((np.diff(x,axis=0)-np.diff(y,axis=0))**2))))
+out={}
+for state in ('closed','open','undo'):
+    paths=sorted((root/'reference').glob(f'reference-{state}-*spp.hdrbin'),key=lambda p:int(p.stem.split('-')[-1][:-3]))
+    assert len(paths)==2,paths
+    ref=load(paths[-1])
+    out[state]={'reference_checkpoints':[p.name for p in paths],'convergence':metrics(load(paths[0]),ref),'candidates':{}}
+    for p in sorted((root/'viewport').glob(f'viewport-{state}-*.hdrbin')):
+        out[state]['candidates'][p.name]=metrics(load(p),ref)
+    assert len(out[state]['candidates'])==6
+(root/'fidelity.json').write_text(json.dumps(out,indent=2))

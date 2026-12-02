@@ -7,7 +7,7 @@ on:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --manifest-path render-core/rust-core/Cargo.toml --bin render
@@ -66,6 +66,8 @@ jobs:
           cd evidence/reference
           PRC_VIEWPORT_REFERENCE=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> reference.log
           python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Matched HDR fidelity assessment
+        run: python render-core/architecture-lab/fidelity.py evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:
