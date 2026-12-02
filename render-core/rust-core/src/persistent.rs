@@ -1,16 +1,18 @@
 //! Persistent CPU service prototype. Workers borrow immutable scene during a batch.
 use crate::{bvh::{Bvh,RefitStats},world_changes::{DerivedScene,ChangeSet,SceneRevision},scene::V};
-use std::{collections::BTreeMap,sync::{Arc,atomic::{AtomicBool,Ordering}},thread::JoinHandle};
+use std::{collections::BTreeMap,sync::{Arc,atomic::{AtomicBool,AtomicUsize,Ordering}},thread::JoinHandle};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Ticket{view:u64,serial:u64,generation:u64,pub start:u32,pub count:u32}
 pub struct Batch{pub ticket:Ticket,pub cancel:Arc<AtomicBool>}
 struct View{width:usize,height:usize,camera:u64,generation:u64,samples:u32,sum:Vec<V>,pending:Option<Batch>}
-pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64}
+pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64,active:Arc<AtomicUsize>,max_jobs:usize}
+struct JobPermit(Arc<AtomicUsize>);
+impl Drop for JobPermit{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
 pub struct RenderJob{ticket:Ticket,worker:JoinHandle<Option<Vec<V>>>}
 impl RenderJob{pub fn ready(&self)->bool{self.worker.is_finished()}}
 pub struct Rebuild{revision:SceneRevision,worker:JoinHandle<Result<Bvh,&'static str>>}
 impl Service{
- pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0}}
+ pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0,active:Arc::new(AtomicUsize::new(0)),max_jobs:2}}
  pub fn scene(&self)->&DerivedScene{&self.scene}
  fn reset(v:&mut View){if let Some(b)=v.pending.take(){b.cancel.store(true,Ordering::Release);}v.generation=v.generation.checked_add(1).expect("generation exhausted");v.samples=0;v.sum.fill([0.;3]);}
  fn reset_all(&mut self){for v in self.views.values_mut(){Self::reset(v)}}
@@ -19,6 +21,8 @@ impl Service{
  pub fn optical_revision(&mut self,lighting:u64,materials:u64,integrator:u64){if (lighting,materials,integrator)!=(self.lighting,self.materials,self.integrator){self.lighting=lighting;self.materials=materials;self.integrator=integrator;self.reset_all();}}
  pub fn configure(&mut self,id:u64,width:usize,height:usize,camera:u64)->Result<(),&'static str>{
  let n=width.checked_mul(height).filter(|&n|n>0&&n<=4194304).ok_or("invalid extent")?;
+ let other:usize=self.views.iter().filter(|(k,_)|**k!=id).map(|(_,v)|v.sum.len()).sum();
+ if other+n>4194304{return Err("aggregate viewport pixel budget exhausted")}
  if let Some(v)=self.views.get_mut(&id){if (v.width,v.height,v.camera)==(width,height,camera){return Ok(())}Self::reset(v);v.width=width;v.height=height;v.camera=camera;v.sum=vec![[0.;3];n];}
  else{if self.views.len()>=4{return Err("viewport limit")}self.views.insert(id,View{width,height,camera,generation:0,samples:0,sum:vec![[0.;3];n],pending:None});}Ok(())
  }
@@ -36,9 +40,13 @@ impl Service{
  if sum.len()!=v.sum.len()||sum.iter().zip(&v.sum).any(|(a,b)|(0..3).any(|i|!a[i].is_finite()||!(a[i]+b[i]).is_finite())){return Err("invalid radiance")}
  for (a,b) in v.sum.iter_mut().zip(sum){for i in 0..3{a[i]+=b[i]}}v.samples+=t.count;v.pending=None;Ok(())
  }
+ pub fn active_jobs(&self)->usize{self.active.load(Ordering::Acquire)}
  pub fn launch(&mut self,id:u64,count:u32,sample:impl Fn(&DerivedScene,usize,u32)->V+Send+Sync+'static)->Result<RenderJob,&'static str>{
- let b=self.begin(id,count)?;let ticket=b.ticket;let n=self.views[&id].sum.len();let scene=self.scene.clone();
+ if self.active.load(Ordering::Acquire)>=self.max_jobs{return Err("worker budget exhausted")}
+ if count>16{return Err("interactive batch exceeds sample budget")}
+ let b=self.begin(id,count)?;self.active.fetch_add(1,Ordering::AcqRel);let permit=JobPermit(self.active.clone());let ticket=b.ticket;let n=self.views[&id].sum.len();let scene=self.scene.clone();
  let worker=std::thread::spawn(move||{
+ let _permit=permit;
  let mut sums=vec![[0.;3];n];
  for (i,p) in sums.iter_mut().enumerate(){for frame in ticket.start..ticket.start+ticket.count{
  if b.cancel.load(Ordering::Acquire){return None}
@@ -73,6 +81,18 @@ impl Rebuild{pub fn ready(&self)->bool{self.worker.is_finished()}}
  s.apply(ChangeSet{base:a,next:b,edits:vec![VertexEdit{object:1,triangle:0,vertices:vertices.map(|p|[p[0],p[1],2.])}]}).unwrap();
  release.send(()).unwrap();assert!(s.finish_job(job).is_err());assert_eq!(s.image(1).unwrap().0,0);
  let fresh=s.launch(1,1,move|scene,_,_|{assert_eq!(scene.revision(),b);[2.;3]}).unwrap();s.finish_job(fresh).unwrap();assert_eq!(s.image(1).unwrap(),(1,vec![[2.;3];4]));
+ }
+ #[test]fn resource_limits(){
+ let a=SceneRevision{branch:1,topology:1,geometry:1};
+ let mut s=Service::new(DerivedScene::new(Bvh::with_binned(vec![],false).unwrap(),a));
+ for id in 1..=3{s.configure(id,1,1,1).unwrap();}
+ assert!(s.launch(1,17,|_,_,_|[0.;3]).is_err());
+ let gate=Arc::new(std::sync::Barrier::new(3));
+ let g=gate.clone();let j=s.launch(1,1,move|_,_,_|{g.wait();[1.;3]}).unwrap();
+ let g=gate.clone();let k=s.launch(2,1,move|_,_,_|{g.wait();[1.;3]}).unwrap();
+ assert_eq!(s.active_jobs(),2);assert!(s.launch(3,1,|_,_,_|[0.;3]).is_err());
+ gate.wait();s.finish_job(j).unwrap();s.finish_job(k).unwrap();assert_eq!(s.active_jobs(),0);
+ assert!(s.configure(4,2048,2048,1).is_err());
  }
  #[test]fn lifecycle(){
  let vertices=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]];let a=SceneRevision{branch:1,topology:1,geometry:1};
