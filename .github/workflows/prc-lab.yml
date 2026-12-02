@@ -1,0 +1,25 @@
+name: PRC specimen preview
+on:
+  push:
+    branches: [render-core/develop]
+    paths: ['render-core/rust-core/**', '.github/workflows/prc-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render preview
+        working-directory: render-core/rust-core
+        run: |
+          PRC_SPP=8 cargo run --release --bin render -- --lab
+          python -m pip install Pillow
+          python -c 'from PIL import Image; Image.open("white.ppm").save("laboratory-preview.png")'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-laboratory-preview
+          path: render-core/rust-core/laboratory-preview.png
+          if-no-files-found: error
