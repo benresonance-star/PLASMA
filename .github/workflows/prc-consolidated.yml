@@ -1,0 +1,53 @@
+name: PRC consolidated qualification
+on:
+  push:
+    branches: [render-core/consolidated]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/prc-consolidated.yml']
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: render-core/rust-core
+        run: |
+          cargo test
+          cargo build --release --bin render
+          python -m pip install Pillow numpy
+          export PRC_LIGHT=strip PRC_MATERIAL_ONLY=1 PRC_EV=0
+          for size in 256 512; do
+            export PRC_SIZE=$size
+            for specimen in 0 1 2 3; do
+              export PRC_SPECIMEN=$specimen
+              PRC_SPP=128 target/release/render --lab
+              cp material.ppm ref-$size-$specimen.ppm
+              PRC_SPP=16 target/release/render --lab
+              cp material.ppm raw-$size-$specimen.ppm
+              PRC_NORMAL_CACHE=1 PRC_DENOISE=1 PRC_SPP=16 target/release/render --lab
+              cp material-denoised-16spp.ppm combined-$size-$specimen.ppm
+              PRC_NORMAL_CACHE=1 PRC_VNDF=1 PRC_DENOISE=1 PRC_SPP=16 target/release/render --lab
+              cp material-denoised-16spp.ppm experimental-$size-$specimen.ppm
+            done
+          done
+          python - <<'PY'
+          import glob,json,numpy as np
+          from PIL import Image
+          report={}
+          for p in glob.glob('*.ppm'):
+              im=Image.open(p)
+              im.save(p[:-4]+'.png')
+              if p.startswith(('raw-','combined-','experimental-')):
+                  ref=Image.open('ref-'+p.split('-',1)[1])
+                  report[p]=float(np.sqrt(np.mean((np.asarray(im,dtype=float)-np.asarray(ref,dtype=float))**2))/255)
+          json.dump(report,open('combined-quality.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prc-consolidated-evidence
+          path: |
+            render-core/rust-core/*.png
+            render-core/rust-core/combined-quality.json
+            render-core/rust-core/performance.jsonl

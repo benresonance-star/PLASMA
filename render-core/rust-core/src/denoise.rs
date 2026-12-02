@@ -1,0 +1,19 @@
+//! Linear radiance accumulation and portable feature-guided spatial filter.
+use crate::scene::{V,dot};
+#[derive(Clone,Copy,Default)]
+pub struct Pixel{pub sum:V,pub count:u32,pub mean:f32,pub m2:f32}
+#[derive(Clone,Copy,Default)]
+pub struct Guide{pub normal:V,pub albedo:V,pub depth:f32,pub variance:f32}
+pub fn atrous(input:&[V],guide:&[Guide],w:usize,h:usize,passes:usize)->Result<Vec<V>, &'static str>{
+ if w.checked_mul(h)!=Some(input.len())||guide.len()!=input.len()||w==0||h==0||passes>5{return Err("invalid shape")}
+ let mut a=input.to_vec();let mut b=a.clone();let kernel=[1.,4.,6.,4.,1.];
+ for pass in 0..passes{let step=1isize<<pass;for y in 0..h{for x in 0..w{let i=y*w+x;let g=guide[i];let mut sum=[0.;3];let mut total=0.;
+ for dy in -2isize..=2{for dx in -2isize..=2{let xx=x as isize+dx*step;let yy=y as isize+dy*step;if xx<0||yy<0||xx>=w as isize||yy>=h as isize{continue}let j=yy as usize*w+xx as usize;let q=guide[j];
+ let diff=|a:V,b:V| (0..3).map(|k|(a[k]-b[k]).powi(2)).sum::<f32>();
+ let nw=if i==j{1.}else{dot(g.normal,q.normal).clamp(0.,1.).powi(32)};
+ let weight=kernel[(dx+2) as usize]*kernel[(dy+2) as usize]*nw*(-diff(g.albedo,q.albedo)*32.-(g.depth-q.depth).abs()/(0.01+0.02*g.depth.abs())-diff(a[i],a[j])/(0.0001+4.*(g.variance+q.variance).max(0.))).exp();
+ for k in 0..3{sum[k]+=a[j][k]*weight;}total+=weight;
+ }}b[i]=if total>0.{sum.map(|v|v/total)}else{a[i]};
+ }}std::mem::swap(&mut a,&mut b);}Ok(a)
+}
+#[cfg(test)]mod tests{use super::*;#[test]fn constant(){let a=vec![[0.4;3];16];let g=vec![Guide{normal:[0.,1.,0.],albedo:[0.5;3],depth:1.,variance:0.1};16];for p in atrous(&a,&g,4,4,3).unwrap(){assert!((p[0]-0.4).abs()<1e-6);}}}
