@@ -38,3 +38,5 @@ pub mod bvh;
 pub mod mesh_scene;
 
 pub mod specimens;
+
+pub mod optics;
