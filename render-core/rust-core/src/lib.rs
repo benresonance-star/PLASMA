@@ -74,3 +74,5 @@ pub mod viewport_camera;
 pub mod viewport_display;
 
 pub mod viewport_filter;
+
+pub mod viewport_guides;
