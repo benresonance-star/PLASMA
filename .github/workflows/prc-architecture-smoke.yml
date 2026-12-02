@@ -35,3 +35,36 @@ jobs:
         with:
           name: architecture-smoke-ev-${{ matrix.ev }}
           path: render-core/rust-core/evidence/
+
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire pinned Sponza mesh
+        run: |
+          mkdir -p evidence
+          git init /tmp/sponza
+          git -C /tmp/sponza remote add origin https://github.com/jimmiebergmann/Sponza.git
+          git -C /tmp/sponza fetch --depth=1 origin 222338979d32f4f4818466291bdbc29f192b86ba
+          git -C /tmp/sponza ls-tree -r --name-only FETCH_HEAD > evidence/source-files.txt
+          mesh=$(grep -iE '(^|/)sponza\.obj
+          git -C /tmp/sponza rev-parse FETCH_HEAD > evidence/source-revision.txt
+          python render-core/architecture-lab/inspect_obj.py /tmp/sponza.obj --output evidence/mesh-audit.json
+          cp render-core/architecture-lab/sponza.json evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: architecture-audit
+          path: evidence/
+ evidence/source-files.txt | head -n 1)
+          test -n "$mesh"
+          git -C /tmp/sponza show "FETCH_HEAD:$mesh" > /tmp/sponza.obj
+          git -C /tmp/sponza rev-parse FETCH_HEAD > evidence/source-revision.txt
+          python render-core/architecture-lab/inspect_obj.py /tmp/sponza.obj --output evidence/mesh-audit.json
+          cp render-core/architecture-lab/sponza.json evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: architecture-audit
+          path: evidence/
