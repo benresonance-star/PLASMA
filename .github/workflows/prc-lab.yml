@@ -27,7 +27,7 @@ jobs:
       - name: Lacquer close-up
         working-directory: render-core/rust-core
         run: |
-          PRC_SPECIMEN=0 PRC_SIZE=1024 PRC_SPP=32 PRC_EV=0 cargo run --release --bin render -- --lab
+          PRC_SPECIMEN=0 PRC_SIZE=1024 PRC_SPP=64 PRC_ROUGHNESS=0.08 PRC_EV=0 cargo run --release --bin render -- --lab
           python -c 'from PIL import Image; [Image.open(n+".ppm").save("lacquer-"+n+".png") for n in ("white","material")]'
       - name: CPU performance qualification
         working-directory: render-core/rust-core
