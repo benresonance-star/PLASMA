@@ -25,10 +25,10 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32
  if h.e>0.{if v[1]>0.{l=add(l,scale(th,h.e*if b==0{1.}else{power(prev,light_pdf(h.t,v[1],light))}));}break}
  let c=if white{[0.75;3]}else{ap1(h.c)};let coated=h.m==4&&!white;
  let wo=scale(v,-1.);let n=h.n;
- o=add(add(o,scale(v,h.t)),scale(n,0.002));
+ o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
  let lp=[light[0]+(2.*r.next_f32()-1.)*light[3],light[1],light[2]+(2.*r.next_f32()-1.)*light[4]];
  let d=add(lp,scale(o,-1.));let dist=dot(d,d).sqrt();let dir=scale(d,1./dist);let nl=dot(n,dir);
- if nl>0.&&dir[1]>0.&&hit(o,dir).t>=dist-0.003{
+ if nl>0.&&dot(h.ng,dir)>0.&&dir[1]>0.&&hit(o,dir).t>=dist-0.003{
  let pdf=light_pdf(dist,dir[1],light);let (f,p)=coat_eval(n,wo,dir,c,rough,coated);
  l=add(l,scale(mul(th,f),12.*nl/pdf*power(pdf,p)));
  }
@@ -39,7 +39,7 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32
  let rad=(1.-z*z).max(0.).sqrt();
  let h=normalize(add(add(scale(t,rad*phi.cos()),scale(cross(n,t),rad*phi.sin())),scale(n,z)));
  v=if spec{add(scale(h,2.*dot(wo,h)),scale(wo,-1.))}else{h};
- let nl=dot(n,v);if nl<=0.{break}
+ let nl=dot(n,v);if nl<=0.||dot(h.ng,v)<=0.{break}
  let(f,p)=coat_eval(n,wo,v,c,rough,coated);if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
  }l
 }
@@ -50,7 +50,7 @@ fn main()->std::io::Result<()>{
  let adaptive=std::env::args().any(|a|a=="--adaptive");
  let lab=std::env::args().any(|a|a=="--lab");
  let specimen=std::env::var("PRC_SPECIMEN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<4);
- let light=if !lab{[0.,2.,0.,0.35,0.35]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("grazing"){[-1.1,0.85,0.15,0.18,0.65]}else{[0.,1.9,0.45,0.85,0.55]};
+ let light=if !lab{[0.,2.,0.,0.35,0.35]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("strip"){[0.,1.45,0.65,0.12,0.8]}else if std::env::var("PRC_LIGHT").as_deref()==Ok("grazing"){[-1.1,0.85,0.15,0.18,0.65]}else{[0.,1.9,0.45,0.85,0.55]};
  let build_start=std::time::Instant::now();
  let mesh=if lab{plasma_render_core::mesh_scene::MeshScene::laboratory(light,specimen)}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
  let build_seconds=build_start.elapsed().as_secs_f64();
