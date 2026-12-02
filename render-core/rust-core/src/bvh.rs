@@ -107,22 +107,32 @@ impl Node{
 // preserving leaf order and conservative intersection semantics.
 #[derive(Clone,Copy)]
 struct FlatNode{bounds:Bounds,left:usize,right:usize,ids:[usize;4],count:usize}
-pub struct FlatTraversal{nodes:Vec<FlatNode>,triangles:TrianglePages}
+#[derive(Clone)]
+pub struct FlatTraversal{nodes:Vec<Arc<Vec<FlatNode>>>,len:usize,triangles:TrianglePages,paths:Arc<Vec<Vec<bool>>>}
 impl FlatTraversal{
+ fn node(&self,i:usize)->&FlatNode{&self.nodes[i/PAGE][i%PAGE]}
+ fn node_mut(&mut self,i:usize)->&mut FlatNode{&mut Arc::make_mut(&mut self.nodes[i/PAGE])[i%PAGE]}
  fn append(&mut self,n:&Node)->usize{
- let i=self.nodes.len();self.nodes.push(FlatNode{bounds:n.bounds(),left:0,right:0,ids:[0;4],count:0});
- match n{Node::Leaf(_,ids)=>{self.nodes[i].count=ids.len();self.nodes[i].ids[..ids.len()].copy_from_slice(ids);},Node::Branch(_,l,r)=>{let a=self.append(l);let b=self.append(r);self.nodes[i].left=a;self.nodes[i].right=b;}}
+ let i=self.len;if i%PAGE==0{self.nodes.push(Arc::new(Vec::with_capacity(PAGE)));}Arc::make_mut(self.nodes.last_mut().unwrap()).push(FlatNode{bounds:n.bounds(),left:0,right:0,ids:[0;4],count:0});self.len+=1;
+ match n{Node::Leaf(_,ids)=>{self.node_mut(i).count=ids.len();self.node_mut(i).ids[..ids.len()].copy_from_slice(ids);},Node::Branch(_,l,r)=>{let a=self.append(l);let b=self.append(r);self.node_mut(i).left=a;self.node_mut(i).right=b;}}
  i
  }
+ /// Update this independent experimental snapshot; topology must remain unchanged.
+ pub fn refit_sparse(&mut self,edits:&[(usize,[V;3])])->Result<(),&'static str>{
+ let mut seen=std::collections::BTreeSet::new();for (i,v) in edits{if *i>=self.triangles.len()||!seen.insert(*i)||v.iter().flatten().any(|x|!x.is_finite()){return Err("invalid sparse edit")}}
+ for (i,v) in edits{self.triangles[*i].vertices=*v;let path=self.paths[*i].clone();let mut nodes=vec![0];for right in path{let n=self.node(*nodes.last().unwrap());nodes.push(if right{n.right}else{n.left});}
+ for j in nodes.into_iter().rev(){let n=*self.node(j);let b=if n.count>0{n.ids[..n.count].iter().map(|&k|Bounds::of(&self.triangles[k])).reduce(Bounds::union).unwrap()}else{self.node(n.left).bounds.union(self.node(n.right).bounds)};self.node_mut(j).bounds=b;}
+ }Ok(())
+ }
  fn blocked(&self,i:usize,ts:&TrianglePages,o:V,d:V,min:f32,max:f32)->bool{
- let n=&self.nodes[i];if !n.bounds.hit(o,d,min,max){return false}
+ let n=self.node(i);if !n.bounds.hit(o,d,min,max){return false}
  if n.count>0{return n.ids[..n.count].iter().any(|&j|ts[j].intersect(o,d,min,max).is_some())}
  self.blocked(n.left,ts,o,d,min,max)||self.blocked(n.right,ts,o,d,min,max)
  }
  fn query(&self,i:usize,o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
- let n=&self.nodes[i];let limit=best.as_ref().map_or(max,|(_,h)|h.t);if !n.bounds.hit(o,d,min,limit){return}
+ let n=self.node(i);let limit=best.as_ref().map_or(max,|(_,h)|h.t);if !n.bounds.hit(o,d,min,limit){return}
  if n.count>0{for &j in &n.ids[..n.count]{if let Some(h)=self.triangles[j].intersect(o,d,min,best.as_ref().map_or(max,|(_,h)|h.t)){if best.as_ref().map_or(true,|(k,v)|h.t<v.t||(h.t==v.t&&j<*k)){*best=Some((j,h));}}}return}
- let a=self.nodes[n.left].bounds.entry(o,d,min,limit);let b=self.nodes[n.right].bounds.entry(o,d,min,limit);
+ let a=self.node(n.left).bounds.entry(o,d,min,limit);let b=self.node(n.right).bounds.entry(o,d,min,limit);
  match(a,b){(Some(x),Some(y))=>{let (first,second,entry)=if x<=y{(n.left,n.right,y)}else{(n.right,n.left,x)};self.query(first,o,d,min,max,best);if entry<=best.as_ref().map_or(max,|(_,h)|h.t){self.query(second,o,d,min,max,best)}},(Some(_),None)=>self.query(n.left,o,d,min,max,best),(None,Some(_))=>self.query(n.right,o,d,min,max,best),_=>{}}
  }
  pub fn intersect(&self,o:V,d:V,min:f32,max:f32)->Option<TriangleHit>{let mut best=None;if !self.nodes.is_empty(){self.query(0,o,d,min,max,&mut best)}best.map(|(_,h)|h)}
@@ -136,7 +146,7 @@ pub struct BvhQuality{pub baseline:f64,pub current:f64,pub ratio:Option<f64>,pub
 #[derive(Clone)]
 pub struct Bvh{triangles:TrianglePages,root:Option<Node>,paths:Arc<Vec<Vec<bool>>>,objects:Arc<std::collections::BTreeMap<u32,Vec<usize>>>,baseline_cost:f64}
 impl Bvh{
- pub fn flat_snapshot(&self)->FlatTraversal{let mut f=FlatTraversal{nodes:Vec::new(),triangles:self.triangles.clone()};if let Some(r)=&self.root{f.append(r);}f}
+ pub fn flat_snapshot(&self)->FlatTraversal{let mut f=FlatTraversal{nodes:Vec::new(),len:0,triangles:self.triangles.clone(),paths:self.paths.clone()};if let Some(r)=&self.root{f.append(r);}f}
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
@@ -258,7 +268,7 @@ impl Bvh{
  let ts:Vec<_>=(0..1025).map(|i|Triangle{vertices:[[i as f32*2.,0.,0.],[i as f32*2.+1.,0.,0.],[i as f32*2.,1.,0.]],material:0,object:i}).collect();
  let mut b=Bvh::with_binned(ts,true).unwrap();let f=b.flat_snapshot();
  for i in 0..2050{let o=[i as f32+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(f.occluded(o,d,0.001,10.),b.occluded(o,d,0.001,10.));assert_eq!(f.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)),b.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)));}
- b.translate_object(0,[0.,0.,2.]).unwrap();assert!(!f.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));assert!(b.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));
+ let mut next=f.clone();let v=b.triangles()[0].vertices.map(|p|[p[0],p[1],2.]);next.refit_sparse(&[(0,v)]).unwrap();assert!(next.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));b.translate_object(0,[0.,0.,2.]).unwrap();assert!(!f.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));assert!(b.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
