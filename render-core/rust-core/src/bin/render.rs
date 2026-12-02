@@ -27,6 +27,7 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool)->V{
 }
 fn main()->std::io::Result<()>{
  let n=std::env::var("PRC_SIZE").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(1024).clamp(64,2048);let spp=std::env::var("PRC_SPP").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(64).clamp(1,4096);
+ let exposure=std::env::var("PRC_EV").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(-1.).clamp(-8.,8.).exp2();
  let adaptive=std::env::args().any(|a|a=="--adaptive");
  let lab=std::env::args().any(|a|a=="--lab");
  let mesh=if lab{plasma_render_core::mesh_scene::MeshScene::laboratory()}else{plasma_render_core::mesh_scene::MeshScene::cornell()};
@@ -45,12 +46,13 @@ fn main()->std::io::Result<()>{
 
  let mut sum=[0.;3];let mut count=0u32;let mut mean=0.;let mut m2=0.;for frame in 0..spp{
  let mut r=Rng(((y*n+x) as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));
- let(o,v)=camera([(x as f32+r.next_f32())/n as f32*2.-1.,(y as f32+r.next_f32())/n as f32*2.-1.]);
+ let uv=[(x as f32+r.next_f32())/n as f32*2.-1.,(y as f32+r.next_f32())/n as f32*2.-1.];
+ let(o,v)=if lab{let o=[0.,1.65,2.45];let forward=normalize([0.,-1.35,-2.45]);let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
  let sample=trace(hit,o,v,&mut r,white);sum=add(sum,sample);count+=1;
  let lum=dot(sample,[0.272229,0.674082,0.053689]);let delta=lum-mean;mean+=delta/count as f32;m2+=delta*(lum-mean);
  if adaptive&&count>=32&&count%8==0{let se=(m2/((count-1) as f32*count as f32)).sqrt();if se<0.005+0.03*mean.abs(){break}}
  }
- let p=rgb(scale(sum,0.5/count as f32)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8});pixel.copy_from_slice(&p);
+ let p=rgb(scale(sum,exposure/count as f32)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8});pixel.copy_from_slice(&p);
  }
  });}});
  let mut f=File::create(if white{"white.ppm"}else{"material.ppm"})?;
