@@ -1,0 +1,37 @@
+use crate::{scene::{V,Hit},triangle::Triangle,bvh::Bvh};
+pub struct MeshScene{bvh:Bvh,materials:Vec<(V,f32)>}
+fn quad(ts:&mut Vec<Triangle>,a:V,b:V,c:V,d:V,m:u32,id:u32){
+ for vertices in [[a,b,c],[a,c,d]]{ts.push(Triangle{vertices,material:m,object:id});}
+}
+fn face(ts:&mut Vec<Triangle>,lo:V,hi:V,k:usize,positive:bool,m:u32,id:u32){
+ let u=(k+1)%3;let v=(k+2)%3;
+ let mut a=lo;a[k]=if positive{hi[k]}else{lo[k]};
+ let mut b=a;b[u]=hi[u];let mut c=b;c[v]=hi[v];let mut d=a;d[v]=hi[v];
+ if positive{quad(ts,a,b,c,d,m,id)}else{quad(ts,a,d,c,b,m,id)}
+}
+impl MeshScene{
+ pub fn cornell()->Self{
+ let mut t=Vec::new();
+ let lo=[-1.,0.,-1.];let hi=[1.,2.,1.];
+ face(&mut t,[lo[0],0.,lo[2]],[hi[0],0.,hi[2]],1,true,0,0);
+ face(&mut t,[-1.,2.,-1.],[1.,2.,-0.35],1,false,0,1);
+ face(&mut t,[-1.,2.,0.35],[1.,2.,1.],1,false,0,1);
+ face(&mut t,[-1.,2.,-0.35],[-0.35,2.,0.35],1,false,0,1);
+ face(&mut t,[0.35,2.,-0.35],[1.,2.,0.35],1,false,0,1);
+ face(&mut t,[-0.35,2.,-0.35],[0.35,2.,0.35],1,false,3,1);
+ face(&mut t,[-1.,0.,-1.],[-1.,2.,1.],0,true,1,2);
+ face(&mut t,[1.,0.,-1.],[1.,2.,1.],0,false,2,3);
+ face(&mut t,[-1.,0.,-1.],[1.,2.,-1.],2,true,0,4);
+ for (id,(lo,hi)) in [([-0.75,0.,-0.15],[-0.15,0.65,0.5]),([0.15,0.,-0.65],[0.75,1.25,0.])].into_iter().enumerate(){
+ for k in 0..3{for p in [false,true]{face(&mut t,lo,hi,k,p,0,id as u32+5);}}
+ }
+ Self{bvh:Bvh::new(t).unwrap(),materials:vec![([0.75;3],0.),([0.75,0.08,0.06],0.),([0.08,0.65,0.12],0.),([0.75;3],12.)]}
+ }
+ pub fn hit(&self,o:V,d:V)->Hit{
+ if let Some(h)=self.bvh.intersect(o,d,0.001,1e9){let(c,e)=self.materials[h.material as usize];Hit{t:h.t,n:h.normal,c,e,m:0}}else{Hit{t:1e9,n:[0.;3],c:[0.;3],e:0.,m:0}}
+ }
+}
+#[cfg(test)]mod tests{
+ use super::*;use crate::scene::{cornell,camera};
+ #[test]fn primary_parity(){let m=MeshScene::cornell();for y in 0..31{for x in 0..31{let(o,d)=camera([(x as f32+0.37)/31.*2.-1.,(y as f32+0.61)/31.*2.-1.]);let a=cornell(o,d);let b=m.hit(o,d);assert!((a.t-b.t).abs()<0.01,"distance {:?} {:?}",a,b);}}}
+}
