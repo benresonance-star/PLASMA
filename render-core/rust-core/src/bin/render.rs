@@ -24,7 +24,7 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32
  let h=hit(o,v);if h.t>1e8{break}
  if h.e>0.{if v[1]>0.{l=add(l,scale(th,h.e*if b==0{1.}else{power(prev,light_pdf(h.t,v[1],light))}));}break}
  let c=if white{[0.75;3]}else{ap1(h.c)};let coated=h.m==4&&!white;
- let wo=scale(v,-1.);let n=h.n;
+ let wo=scale(v,-1.);let n=h.n;let ng=h.ng;
  o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
  let lp=[light[0]+(2.*r.next_f32()-1.)*light[3],light[1],light[2]+(2.*r.next_f32()-1.)*light[4]];
  let d=add(lp,scale(o,-1.));let dist=dot(d,d).sqrt();let dir=scale(d,1./dist);let nl=dot(n,dir);
@@ -39,7 +39,7 @@ fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32
  let rad=(1.-z*z).max(0.).sqrt();
  let h=normalize(add(add(scale(t,rad*phi.cos()),scale(cross(n,t),rad*phi.sin())),scale(n,z)));
  v=if spec{add(scale(h,2.*dot(wo,h)),scale(wo,-1.))}else{h};
- let nl=dot(n,v);if nl<=0.||dot(h.ng,v)<=0.{break}
+ let nl=dot(n,v);if nl<=0.||dot(ng,v)<=0.{break}
  let(f,p)=coat_eval(n,wo,v,c,rough,coated);if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
  }l
 }
