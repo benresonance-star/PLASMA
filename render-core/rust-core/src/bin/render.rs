@@ -93,7 +93,7 @@ fn viewport_demo()->std::io::Result<()>{
  if k>0{let next=SceneRevision{geometry:rev.geometry+1,..rev};let edits=original.iter().enumerate().map(|(j,v)|VertexEdit{object:9,triangle:door+j,vertices:if k==1{v.map(|p|[p[0],p[1],p[2]+1.7])}else{*v}}).collect();s.apply(ChangeSet{base:rev,next,edits}).unwrap();rev=next;}
  let start=std::time::Instant::now();let mut saved=0;
  loop{c.tick(&mut s).unwrap();let n=s.sample_count(1).unwrap();if n>saved&&(saved==0||n>=16){let f=c.frame(&s,1).unwrap();let bytes=rgba8(&f.pixels,2.).unwrap();let mut file=File::create(format!("viewport-{name}-{}spp.ppm",f.samples))?;write!(file,"P6\n{w} {h}\n255\n")?;for p in bytes.chunks_exact(4){file.write_all(&p[..3])?;}let filter_start=std::time::Instant::now();
- let variance=vec![0.1/n as f32;w*h]; // provisional noise prior, not measured variance
+ let variance=s.variance(1).unwrap_or_else(||vec![0.1/n as f32;w*h]); // one-sample fallback
  let guides=plasma_render_core::viewport_guides::guides(s.scene(),&guide_camera,w,h,|m|Some(match m{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]}),&variance).unwrap();
  let key=plasma_render_core::viewport_filter::Key{view:1,generation:s.generation(1).unwrap(),width:w,height:h,samples:n};
  let mut filter=plasma_render_core::viewport_filter::Filter::new();filter.submit(key,f.pixels.clone(),guides).unwrap();

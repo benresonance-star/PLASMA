@@ -4,11 +4,12 @@ use std::{collections::BTreeMap,sync::{Arc,atomic::{AtomicBool,AtomicUsize,Order
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Ticket{view:u64,serial:u64,generation:u64,pub start:u32,pub count:u32}
 pub struct Batch{pub ticket:Ticket,pub cancel:Arc<AtomicBool>}
-struct View{width:usize,height:usize,camera:u64,generation:u64,samples:u32,sum:Vec<V>,pending:Option<Batch>}
+struct View{width:usize,height:usize,camera:u64,generation:u64,samples:u32,sum:Vec<V>,moments:Vec<f64>,measured:u32,pending:Option<Batch>}
 pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64,active:Arc<AtomicUsize>,max_jobs:usize,pool:crate::worker_pool::Pool,foreground:Option<u64>,maintenance:Option<Rebuild>,checked_revision:Option<SceneRevision>}
+fn luminance(v:V)->f64{0.2722287*v[0] as f64+0.6740818*v[1] as f64+0.0536895*v[2] as f64}
 struct JobPermit(Arc<AtomicUsize>);
 impl Drop for JobPermit{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
-pub struct RenderJob{ticket:Ticket,worker:std::sync::mpsc::Receiver<Option<Vec<V>>>,result:Option<Option<Vec<V>>>}
+pub struct RenderJob{ticket:Ticket,worker:std::sync::mpsc::Receiver<Option<(Vec<V>,Vec<f64>)>>,result:Option<Option<Vec<V>>>}
 impl RenderJob{pub fn ready(&mut self)->bool{if self.result.is_some(){return true}match self.worker.try_recv(){Ok(v)=>{self.result=Some(v);true},Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.result=Some(None);true},Err(_)=>false}}}
 #[derive(Debug,PartialEq,Eq)]
 pub enum Maintenance{Idle,Started,Running,Adopted,Discarded}
@@ -16,7 +17,7 @@ pub struct Rebuild{revision:SceneRevision,worker:JoinHandle<Result<Bvh,&'static 
 impl Service{
  pub fn new(scene:DerivedScene)->Self{Self{scene:Arc::new(scene),views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0,active:Arc::new(AtomicUsize::new(0)),max_jobs:2,pool:crate::worker_pool::Pool::new(2,2),foreground:None,maintenance:None,checked_revision:None}}
  pub fn scene(&self)->&DerivedScene{&self.scene}
- fn reset(v:&mut View){if let Some(b)=v.pending.take(){b.cancel.store(true,Ordering::Release);}v.generation=v.generation.checked_add(1).expect("generation exhausted");v.samples=0;v.sum.fill([0.;3]);}
+ fn reset(v:&mut View){if let Some(b)=v.pending.take(){b.cancel.store(true,Ordering::Release);}v.generation=v.generation.checked_add(1).expect("generation exhausted");v.samples=0;v.sum.fill([0.;3]);v.moments.fill(0.);v.measured=0;}
  fn reset_all(&mut self){for v in self.views.values_mut(){Self::reset(v)}}
  pub fn apply(&mut self,c:ChangeSet)->Result<RefitStats,&'static str>{let stats=Arc::make_mut(&mut self.scene).apply(c)?;self.reset_all();Ok(stats)}
  pub fn replace_scene(&mut self,scene:DerivedScene){self.scene=Arc::new(scene);self.checked_revision=None;self.reset_all();}
@@ -25,8 +26,8 @@ impl Service{
  let n=width.checked_mul(height).filter(|&n|n>0&&n<=4194304).ok_or("invalid extent")?;
  let other:usize=self.views.iter().filter(|(k,_)|**k!=id).map(|(_,v)|v.sum.len()).sum();
  if other+n>4194304{return Err("aggregate viewport pixel budget exhausted")}
- if let Some(v)=self.views.get_mut(&id){if (v.width,v.height,v.camera)==(width,height,camera){return Ok(())}Self::reset(v);v.width=width;v.height=height;v.camera=camera;v.sum=vec![[0.;3];n];}
- else{if self.views.len()>=4{return Err("viewport limit")}self.views.insert(id,View{width,height,camera,generation:0,samples:0,sum:vec![[0.;3];n],pending:None});}Ok(())
+ if let Some(v)=self.views.get_mut(&id){if (v.width,v.height,v.camera)==(width,height,camera){return Ok(())}Self::reset(v);v.width=width;v.height=height;v.camera=camera;v.sum=vec![[0.;3];n];v.moments=vec![0.;n];}
+ else{if self.views.len()>=4{return Err("viewport limit")}self.views.insert(id,View{width,height,camera,generation:0,samples:0,sum:vec![[0.;3];n],moments:vec![0.;n],measured:0,pending:None});}Ok(())
  }
  pub fn begin(&mut self,id:u64,count:u32)->Result<Batch,&'static str>{
  let v=self.views.get_mut(&id).ok_or("unknown viewport")?;
@@ -50,15 +51,15 @@ impl Service{
  let b=self.begin(id,count)?;self.active.fetch_add(1,Ordering::AcqRel);let permit=JobPermit(self.active.clone());let ticket=b.ticket;let n=self.views[&id].sum.len();let scene=self.scene.clone();
  let worker=self.pool.submit(self.foreground==Some(id),move||{
  let _permit=permit;
- let mut sums=vec![[0.;3];n];
+ let mut sums=vec![[0.;3];n];let mut moments=vec![0f64;n];
  for (i,p) in sums.iter_mut().enumerate(){for frame in ticket.start..ticket.start+ticket.count{
  if b.cancel.load(Ordering::Acquire){return None}
- let v=sample(&scene,i,frame);for c in 0..3{p[c]+=v[c]}
- }}Some(sums)
+ let v=sample(&scene,i,frame);let l=luminance(v);moments[i]+=l*l;for c in 0..3{p[c]+=v[c]}
+ }}Some((sums,moments))
  });match worker{Ok(worker)=>Ok(RenderJob{ticket,worker,result:None}),Err(e)=>{self.cancel(ticket);Err(e)}}
  }
  pub fn finish_job(&mut self,mut job:RenderJob)->Result<(),&'static str>{
- let t=job.ticket;match job.result.take().or_else(||job.worker.recv().ok()){Some(Some(sum))=>{let r=self.complete(t,&sum);if r.is_err(){self.cancel(t);}r},_=>{self.cancel(t);Err("cancelled or failed worker")}}
+ let t=job.ticket;match job.result.take().or_else(||job.worker.recv().ok()){Some(Some((sum,moments)))=>{let r=self.complete(t,&sum);if r.is_err(){self.cancel(t);}else{let v=self.views.get_mut(&t.view).unwrap();if v.measured==t.start{for (a,b) in v.moments.iter_mut().zip(moments){*a+=b;}v.measured+=t.count;}}r},_=>{self.cancel(t);Err("cancelled or failed worker")}}
  }
  pub fn render_batch(&mut self,id:u64,count:u32,sample:impl Fn(&DerivedScene,usize,u32)->V+Sync)->Result<(),&'static str>{
  let b=self.begin(id,count)?;let n=self.views[&id].sum.len();let mut sums=vec![[0.;3];n];
@@ -67,6 +68,7 @@ impl Service{
  std::thread::scope(|scope|{for (k,part) in sums.chunks_mut(chunk).enumerate(){let sample=&sample;let cancel=&b.cancel;scope.spawn(move||{for (i,p) in part.iter_mut().enumerate(){if cancel.load(Ordering::Acquire){return}for frame in b.ticket.start..b.ticket.start+b.ticket.count{let v=sample(scene,k*chunk+i,frame);for c in 0..3{p[c]+=v[c]}}}});}});
  let result=self.complete(b.ticket,&sums);if result.is_err(){self.cancel(b.ticket);}result
  }
+ pub fn variance(&self,id:u64)->Option<Vec<f32>>{let v=self.views.get(&id)?;if v.measured!=v.samples||v.samples<2{return None}let n=v.samples as f64;Some(v.sum.iter().zip(&v.moments).map(|(s,q)|((q-luminance(*s).powi(2)/n).max(0.)/(n*(n-1.))) as f32).collect())}
  pub fn generation(&self,id:u64)->Option<u64>{self.views.get(&id).map(|v|v.generation)}
  pub fn sample_count(&self,id:u64)->Option<u32>{self.views.get(&id).map(|v|v.samples)}
  pub fn pause(&mut self,id:u64)->Result<(),&'static str>{let v=self.views.get_mut(&id).ok_or("unknown viewport")?;Self::reset(v);Ok(())}
@@ -91,6 +93,7 @@ impl Service{
 impl Rebuild{pub fn ready(&self)->bool{self.worker.is_finished()}}
 #[cfg(test)]mod tests{
  use super::*;use crate::{triangle::Triangle,world_changes::VertexEdit};
+ #[test]fn measured_variance(){let a=SceneRevision{branch:1,topology:1,geometry:1};let mut s=Service::new(DerivedScene::new(Bvh::with_binned(vec![],false).unwrap(),a));s.configure(1,1,1,1).unwrap();let j=s.launch(1,2,|_,_,f|[f as f32*2.;3]).unwrap();s.finish_job(j).unwrap();assert!((s.variance(1).unwrap()[0]-1.).abs()<1e-5);s.pause(1).unwrap();assert!(s.variance(1).is_none());}
  #[test]fn asynchronous_edit_rejects_old_frame(){
  let vertices=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]];let a=SceneRevision{branch:1,topology:1,geometry:1};
  let mut s=Service::new(DerivedScene::new(Bvh::with_binned(vec![Triangle{vertices,object:1,material:0}],false).unwrap(),a));
