@@ -148,3 +148,31 @@ fn main()->std::io::Result<()>{
  eprintln!("white={} spp={} workers={} seconds={:.3}",white,spp,workers,start.elapsed().as_secs_f64());
  }}Ok(())
 }
+
+#[cfg(test)]
+mod persistent_optical_tests{
+ use super::*;
+ use plasma_render_core::{bvh::Bvh,triangle::Triangle,world_changes::{DerivedScene,SceneRevision,ChangeSet,VertexEdit},persistent::Service};
+ #[test]
+ fn persistent_path_tracer_batches(){
+ let vertices=[[-4.,0.,-4.],[4.,0.,-4.],[-4.,0.,4.]];
+ let a=SceneRevision{branch:1,topology:1,geometry:1};
+ let make=|v,rev|Service::new(DerivedScene::new(Bvh::with_binned(vec![Triangle{vertices:v,material:0,object:1}],false).unwrap(),rev));
+ let sample=|scene:&DerivedScene,i:usize,frame:u32|{
+ let hit=|o,d|match scene.bvh().intersect(o,d,0.001,1e9){Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};Hit{t:h.t,n,ng:n,c:[0.75;3],e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
+ let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);
+ let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));
+ let d=normalize([(i%16) as f32*0.05-0.4,-1.,(i/16) as f32*0.05-0.4]);
+ trace(&hit,&blocked,[0.,2.,0.],d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true)
+ };
+ let mut s=make(vertices,a);s.configure(1,16,16,1).unwrap();let start=std::time::Instant::now();
+ s.render_batch(1,4,sample).unwrap();s.render_batch(1,4,sample).unwrap();let original=s.image(1).unwrap();
+ let mut fresh=make(vertices,a);fresh.configure(1,16,16,1).unwrap();fresh.render_batch(1,8,sample).unwrap();
+ for (x,y) in original.1.iter().zip(fresh.image(1).unwrap().1){for i in 0..3{assert!((x[i]-y[i]).abs()<1e-6);}}
+ let moved=vertices.map(|p|[p[0]+20.,p[1],p[2]]);let b=SceneRevision{geometry:2,..a};
+ s.apply(ChangeSet{base:a,next:b,edits:vec![VertexEdit{object:1,triangle:0,vertices:moved}]}).unwrap();s.render_batch(1,8,sample).unwrap();
+ let mut edited=make(moved,b);edited.configure(1,16,16,1).unwrap();edited.render_batch(1,8,sample).unwrap();assert_eq!(s.image(1),edited.image(1));assert_ne!(s.image(1).unwrap().1,original.1);
+ s.apply(ChangeSet{base:b,next:SceneRevision{geometry:3,..a},edits:vec![VertexEdit{object:1,triangle:0,vertices}]}).unwrap();s.render_batch(1,4,sample).unwrap();s.render_batch(1,4,sample).unwrap();assert_eq!(s.image(1).unwrap(),original);
+ eprintln!("persistent optical fixture elapsed seconds={:.6}",start.elapsed().as_secs_f64());
+ }
+}

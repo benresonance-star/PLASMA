@@ -34,9 +34,16 @@ impl Service{
  if sum.len()!=v.sum.len()||sum.iter().zip(&v.sum).any(|(a,b)|(0..3).any(|i|!a[i].is_finite()||!(a[i]+b[i]).is_finite())){return Err("invalid radiance")}
  for (a,b) in v.sum.iter_mut().zip(sum){for i in 0..3{a[i]+=b[i]}}v.samples+=t.count;v.pending=None;Ok(())
  }
+ pub fn render_batch(&mut self,id:u64,count:u32,sample:impl Fn(&DerivedScene,usize,u32)->V+Sync)->Result<(),&'static str>{
+ let b=self.begin(id,count)?;let n=self.views[&id].sum.len();let mut sums=vec![[0.;3];n];
+ let scene=&self.scene;let workers=std::thread::available_parallelism().map_or(1,|n|n.get()).min(n);
+ let chunk=(n+workers-1)/workers;
+ std::thread::scope(|scope|{for (k,part) in sums.chunks_mut(chunk).enumerate(){let sample=&sample;let cancel=&b.cancel;scope.spawn(move||{for (i,p) in part.iter_mut().enumerate(){if cancel.load(Ordering::Acquire){return}for frame in b.ticket.start..b.ticket.start+b.ticket.count{let v=sample(scene,k*chunk+i,frame);for c in 0..3{p[c]+=v[c]}}}});}});
+ let result=self.complete(b.ticket,&sums);if result.is_err(){self.cancel(b.ticket);}result
+ }
  pub fn image(&self,id:u64)->Option<(u32,Vec<V>)>{let v=self.views.get(&id)?;Some((v.samples,v.sum.iter().map(|p|p.map(|x|x/v.samples.max(1) as f32)).collect()))}
  pub fn rebuild(&self,binned:bool)->Rebuild{let revision=self.scene.revision();let ts=self.scene.bvh().triangles().to_vec();Rebuild{revision,worker:std::thread::spawn(move||Bvh::with_binned(ts,binned))}}
- pub fn finish_rebuild(&mut self,r:Rebuild)->Result<bool,&'static str>{if !r.worker.is_finished(){return Err("rebuild not ready")}let b=r.worker.join().map_err(|_|"rebuild panic")??;Ok(self.scene.replace_acceleration(r.revision,b))}
+ pub fn finish_rebuild(&mut self,r:Rebuild)->Result<bool,&'static str>{let b=r.worker.join().map_err(|_|"rebuild panic")??;Ok(self.scene.replace_acceleration(r.revision,b))}
 }
 impl Rebuild{pub fn ready(&self)->bool{self.worker.is_finished()}}
 #[cfg(test)]mod tests{
