@@ -39,7 +39,7 @@ impl MeshScene{
  _=>{}
  }}
  if triangles.is_empty(){return Err(bad())}
- let bvh=Bvh::new(triangles).ok_or_else(bad)?;
+ let bvh=Bvh::new(triangles).map_err(|_|bad())?;
  Ok(Self{bvh,materials:vec![([0.75;3],0.)],ribbon_transform:None,normal_cache:None})
  }
 
