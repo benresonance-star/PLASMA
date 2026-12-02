@@ -9,6 +9,12 @@ impl DerivedScene{
  pub fn new(bvh:Bvh,revision:SceneRevision)->Self{Self{bvh,revision}}
  pub fn revision(&self)->SceneRevision{self.revision}
  pub fn bvh(&self)->&Bvh{&self.bvh}
+ pub(crate) fn replace_acceleration(&mut self,revision:SceneRevision,bvh:Bvh)->bool{
+ if revision!=self.revision{return false}
+ let a=self.bvh.triangles();let b=bvh.triangles();
+ if a.len()!=b.len()||a.iter().zip(b).any(|(a,b)|a.vertices!=b.vertices||a.object!=b.object||a.material!=b.material){return false}
+ self.bvh=bvh;true
+ }
  pub fn apply(&mut self,change:ChangeSet)->Result<RefitStats,&'static str>{
  if change.base!=self.revision{return Err("stale base revision")}
  if change.next.branch!=change.base.branch||change.next.topology!=change.base.topology{return Err("snapshot rebuild required")}

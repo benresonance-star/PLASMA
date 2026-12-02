@@ -115,6 +115,7 @@ impl Bvh{
  let ratio=if baseline>0.&&baseline.is_finite()&&current.is_finite(){Some(current/baseline)}else{None};
  Ok(BvhQuality{baseline,current,ratio,rebuild_recommended:ratio.map_or(current>baseline||!current.is_finite(),|r|r>threshold)})
  }
+ pub fn triangles(&self)->&[Triangle]{&self.triangles}
  pub fn object_triangles(&self,object:u32)->Option<&[usize]>{self.objects.get(&object).map(Vec::as_slice)}
  /// Translation of an existing renderer object; topology and identities remain unchanged.
  pub fn translate_object(&mut self,object:u32,delta:V)->Result<RefitStats,&'static str>{

@@ -1,0 +1,55 @@
+//! Persistent CPU service prototype. Workers borrow immutable scene during a batch.
+use crate::{bvh::{Bvh,RefitStats},world_changes::{DerivedScene,ChangeSet,SceneRevision},scene::V};
+use std::{collections::BTreeMap,sync::{Arc,atomic::{AtomicBool,Ordering}},thread::JoinHandle};
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Ticket{view:u64,serial:u64,generation:u64,pub start:u32,pub count:u32}
+pub struct Batch{pub ticket:Ticket,pub cancel:Arc<AtomicBool>}
+struct View{width:usize,height:usize,camera:u64,generation:u64,samples:u32,sum:Vec<V>,pending:Option<Batch>}
+pub struct Service{scene:DerivedScene,views:BTreeMap<u64,View>,serial:u64,lighting:u64,materials:u64,integrator:u64}
+pub struct Rebuild{revision:SceneRevision,worker:JoinHandle<Result<Bvh,&'static str>>}
+impl Service{
+ pub fn new(scene:DerivedScene)->Self{Self{scene,views:BTreeMap::new(),serial:0,lighting:0,materials:0,integrator:0}}
+ pub fn scene(&self)->&DerivedScene{&self.scene}
+ fn reset(v:&mut View){if let Some(b)=v.pending.take(){b.cancel.store(true,Ordering::Release);}v.generation=v.generation.checked_add(1).expect("generation exhausted");v.samples=0;v.sum.fill([0.;3]);}
+ fn reset_all(&mut self){for v in self.views.values_mut(){Self::reset(v)}}
+ pub fn apply(&mut self,c:ChangeSet)->Result<RefitStats,&'static str>{let stats=self.scene.apply(c)?;self.reset_all();Ok(stats)}
+ pub fn replace_scene(&mut self,scene:DerivedScene){self.scene=scene;self.reset_all();}
+ pub fn optical_revision(&mut self,lighting:u64,materials:u64,integrator:u64){if (lighting,materials,integrator)!=(self.lighting,self.materials,self.integrator){self.lighting=lighting;self.materials=materials;self.integrator=integrator;self.reset_all();}}
+ pub fn configure(&mut self,id:u64,width:usize,height:usize,camera:u64)->Result<(),&'static str>{
+ let n=width.checked_mul(height).filter(|&n|n>0&&n<=4194304).ok_or("invalid extent")?;
+ if let Some(v)=self.views.get_mut(&id){if (v.width,v.height,v.camera)==(width,height,camera){return Ok(())}Self::reset(v);v.width=width;v.height=height;v.camera=camera;v.sum=vec![[0.;3];n];}
+ else{if self.views.len()>=4{return Err("viewport limit")}self.views.insert(id,View{width,height,camera,generation:0,samples:0,sum:vec![[0.;3];n],pending:None});}Ok(())
+ }
+ pub fn begin(&mut self,id:u64,count:u32)->Result<Batch,&'static str>{
+ let v=self.views.get_mut(&id).ok_or("unknown viewport")?;
+ if count==0||v.pending.is_some()||v.samples.checked_add(count).is_none(){return Err("invalid batch")}
+ self.serial=self.serial.checked_add(1).ok_or("serial exhausted")?;
+ let ticket=Ticket{view:id,serial:self.serial,generation:v.generation,start:v.samples,count};
+ let cancel=Arc::new(AtomicBool::new(false));v.pending=Some(Batch{ticket,cancel:cancel.clone()});Ok(Batch{ticket,cancel})
+ }
+ pub fn cancel(&mut self,t:Ticket)->bool{if let Some(v)=self.views.get_mut(&t.view){if v.pending.as_ref().is_some_and(|b|b.ticket==t){v.pending.take().unwrap().cancel.store(true,Ordering::Release);return true}}false}
+ pub fn complete(&mut self,t:Ticket,sum:&[V])->Result<(),&'static str>{
+ let v=self.views.get_mut(&t.view).ok_or("unknown viewport")?;
+ if !v.pending.as_ref().is_some_and(|b|b.ticket==t&&!b.cancel.load(Ordering::Acquire)){return Err("stale batch")}
+ if sum.len()!=v.sum.len()||sum.iter().zip(&v.sum).any(|(a,b)|(0..3).any(|i|!a[i].is_finite()||!(a[i]+b[i]).is_finite())){return Err("invalid radiance")}
+ for (a,b) in v.sum.iter_mut().zip(sum){for i in 0..3{a[i]+=b[i]}}v.samples+=t.count;v.pending=None;Ok(())
+ }
+ pub fn image(&self,id:u64)->Option<(u32,Vec<V>)>{let v=self.views.get(&id)?;Some((v.samples,v.sum.iter().map(|p|p.map(|x|x/v.samples.max(1) as f32)).collect()))}
+ pub fn rebuild(&self,binned:bool)->Rebuild{let revision=self.scene.revision();let ts=self.scene.bvh().triangles().to_vec();Rebuild{revision,worker:std::thread::spawn(move||Bvh::with_binned(ts,binned))}}
+ pub fn finish_rebuild(&mut self,r:Rebuild)->Result<bool,&'static str>{if !r.worker.is_finished(){return Err("rebuild not ready")}let b=r.worker.join().map_err(|_|"rebuild panic")??;Ok(self.scene.replace_acceleration(r.revision,b))}
+}
+impl Rebuild{pub fn ready(&self)->bool{self.worker.is_finished()}}
+#[cfg(test)]mod tests{
+ use super::*;use crate::{triangle::Triangle,world_changes::VertexEdit};
+ #[test]fn lifecycle(){
+ let vertices=[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]];let a=SceneRevision{branch:1,topology:1,geometry:1};
+ let mut s=Service::new(DerivedScene::new(Bvh::with_binned(vec![Triangle{vertices,object:1,material:0}],false).unwrap(),a));
+ s.configure(1,2,2,1).unwrap();s.configure(2,2,2,1).unwrap();
+ let t=s.begin(1,2).unwrap();s.complete(t.ticket,&[[2.;3];4]).unwrap();assert_eq!(s.image(1).unwrap(),(2,vec![[1.;3];4]));
+ let t=s.begin(1,2).unwrap();let u=s.begin(2,1).unwrap();s.configure(1,2,2,2).unwrap();assert!(t.cancel.load(Ordering::Acquire));assert!(s.complete(t.ticket,&[[2.;3];4]).is_err());s.complete(u.ticket,&[[1.;3];4]).unwrap();
+ let old=s.rebuild(false);let b=SceneRevision{geometry:2,..a};s.apply(ChangeSet{base:a,next:b,edits:vec![VertexEdit{object:1,triangle:0,vertices:vertices.map(|p|[p[0],p[1],2.])}]}).unwrap();
+ assert_eq!(s.image(2).unwrap().0,0);while !old.ready(){std::thread::yield_now()}assert!(!s.finish_rebuild(old).unwrap());
+ let r=s.rebuild(false);while !r.ready(){std::thread::yield_now()}assert!(s.finish_rebuild(r).unwrap());
+ let t=s.begin(1,1).unwrap();assert!(s.cancel(t.ticket));assert!(s.complete(t.ticket,&[[1.;3];4]).is_err());
+ }
+}

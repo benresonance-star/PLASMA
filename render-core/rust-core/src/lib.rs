@@ -56,3 +56,5 @@ pub mod invalidation;
 pub mod render_session;
 
 pub mod world_changes;
+
+pub mod persistent;
