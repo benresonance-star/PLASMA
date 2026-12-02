@@ -7,7 +7,8 @@ impl Bounds{
  fn area(self)->f32{let d:V=std::array::from_fn(|i|(self.hi[i]-self.lo[i]).max(0.));2.*(d[0]*d[1]+d[1]*d[2]+d[2]*d[0])}
  fn hit(self,o:V,d:V,near:f32,far:f32)->bool{self.entry(o,d,near,far).is_some()}
  fn entry(self,o:V,d:V,mut near:f32,mut far:f32)->Option<f32>{
- for i in 0..3{if d[i]==0.{if o[i]<self.lo[i]||o[i]>self.hi[i]{return None}}else{let a=(self.lo[i]-o[i])/d[i];let b=(self.hi[i]-o[i])/d[i];near=near.max(a.min(b));far=far.min(a.max(b));if far<near{return None}}}Some(near)
+ for i in 0..3{if d[i]==0.{if o[i]<self.lo[i]||o[i]>self.hi[i]{return None}}else{let a=(self.lo[i]-o[i])/d[i];let b=(self.hi[i]-o[i])/d[i];let lo=a.min(b);let hi=a.max(b); // Conservative slab interval; triangle intersection remains authoritative.
+ let pad=8.*f32::EPSILON;let lo=if lo.is_finite(){lo-lo.abs()*pad-f32::MIN_POSITIVE}else{lo};let hi=if hi.is_finite(){hi+hi.abs()*pad+f32::MIN_POSITIVE}else{hi};near=near.max(lo);far=far.min(hi);if far<near{return None}}}Some(near)
  }
 }
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
@@ -104,5 +105,6 @@ impl Bvh{
  assert!(b.refit(vec![]).is_err());
  assert!(b.occluded([5.2,0.2,1.],[0.,0.,-1.],0.001,10.));
  }
+ #[test]fn conservative_slab_boundary(){let b=Bounds{lo:[0.,0.,1.],hi:[1.,1.,1.]};let t=1f32;assert!(b.hit([0.5,0.5,0.],[0.,0.,1.],0.001,f32::from_bits(t.to_bits()-1)));assert!(!b.hit([0.5,0.5,0.],[0.,0.,1.],0.001,0.9));}
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
