@@ -5,12 +5,15 @@ impl Bounds{
  fn of(t:&Triangle)->Self{let(lo,hi)=t.bounds();Self{lo,hi}}
  fn union(self,b:Self)->Self{Self{lo:std::array::from_fn(|i|self.lo[i].min(b.lo[i])),hi:std::array::from_fn(|i|self.hi[i].max(b.hi[i]))}}
  fn area(self)->f32{let d:V=std::array::from_fn(|i|(self.hi[i]-self.lo[i]).max(0.));2.*(d[0]*d[1]+d[1]*d[2]+d[2]*d[0])}
- fn hit(self,o:V,d:V,mut near:f32,mut far:f32)->bool{
- for i in 0..3{if d[i]==0.{if o[i]<self.lo[i]||o[i]>self.hi[i]{return false}}else{let a=(self.lo[i]-o[i])/d[i];let b=(self.hi[i]-o[i])/d[i];near=near.max(a.min(b));far=far.min(a.max(b));if far<near{return false}}}true
+ fn hit(self,o:V,d:V,near:f32,far:f32)->bool{self.entry(o,d,near,far).is_some()}
+ fn entry(self,o:V,d:V,mut near:f32,mut far:f32)->Option<f32>{
+ for i in 0..3{if d[i]==0.{if o[i]<self.lo[i]||o[i]>self.hi[i]{return None}}else{let a=(self.lo[i]-o[i])/d[i];let b=(self.hi[i]-o[i])/d[i];near=near.max(a.min(b));far=far.min(a.max(b));if far<near{return None}}}Some(near)
  }
 }
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
 impl Node{
+ fn bounds(&self)->Bounds{match self{Self::Leaf(b,_)|Self::Branch(b,_,_)=>*b}}
+
  fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>,binned:bool)->Self{
  let b=ids.iter().map(|&i|bounds[i]).reduce(Bounds::union).unwrap();
  if ids.len()<=4{return Self::Leaf(b,ids)}
@@ -53,7 +56,15 @@ impl Node{
  let limit=best.as_ref().map_or(max,|(_,h)|h.t);
  match self{
  Self::Leaf(b,ids)=>{if !b.hit(o,d,min,limit){return}for &i in ids{let limit=best.as_ref().map_or(max,|(_,h)|h.t);if let Some(h)=ts[i].intersect(o,d,min,limit){if best.as_ref().map_or(true,|(j,k)|h.t<k.t||(h.t==k.t&&i<*j)){*best=Some((i,h));}}}},
- Self::Branch(b,l,r)=>{if b.hit(o,d,min,limit){l.query(ts,o,d,min,max,best);r.query(ts,o,d,min,max,best);}}
+ Self::Branch(b,l,r)=>{if b.hit(o,d,min,limit){
+ let a=l.bounds().entry(o,d,min,limit);let c=r.bounds().entry(o,d,min,limit);
+ match (a,c){
+ (Some(x),Some(y))=>{let(first,second,entry)=if x<=y{(l,r,y)}else{(r,l,x)};first.query(ts,o,d,min,max,best);if entry<=best.as_ref().map_or(max,|(_,h)|h.t){second.query(ts,o,d,min,max,best);}},
+ (Some(_),None)=>l.query(ts,o,d,min,max,best),
+ (None,Some(_))=>r.query(ts,o,d,min,max,best),
+ _=>{}
+ }
+ }}
  }
  }
 }
