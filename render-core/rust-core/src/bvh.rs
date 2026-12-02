@@ -102,6 +102,26 @@ impl Node{
  }
  }
 }
+
+// Experimental contiguous traversal representation. Built from the same tree,
+// preserving leaf order and conservative intersection semantics.
+#[derive(Clone,Copy)]
+struct FlatNode{bounds:Bounds,left:usize,right:usize,ids:[usize;4],count:usize}
+pub struct FlatTraversal{nodes:Vec<FlatNode>,triangles:TrianglePages}
+impl FlatTraversal{
+ fn append(&mut self,n:&Node)->usize{
+ let i=self.nodes.len();self.nodes.push(FlatNode{bounds:n.bounds(),left:0,right:0,ids:[0;4],count:0});
+ match n{Node::Leaf(_,ids)=>{self.nodes[i].count=ids.len();self.nodes[i].ids[..ids.len()].copy_from_slice(ids);},Node::Branch(_,l,r)=>{let a=self.append(l);let b=self.append(r);self.nodes[i].left=a;self.nodes[i].right=b;}}
+ i
+ }
+ fn blocked(&self,i:usize,ts:&TrianglePages,o:V,d:V,min:f32,max:f32)->bool{
+ let n=&self.nodes[i];if !n.bounds.hit(o,d,min,max){return false}
+ if n.count>0{return n.ids[..n.count].iter().any(|&j|ts[j].intersect(o,d,min,max).is_some())}
+ self.blocked(n.left,ts,o,d,min,max)||self.blocked(n.right,ts,o,d,min,max)
+ }
+ pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{!self.nodes.is_empty()&&self.blocked(0,&self.triangles,o,d,min,max)}
+}
+
 #[derive(Default,Debug,PartialEq,Eq)]
 pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
 #[derive(Debug,Clone,Copy)]
@@ -109,6 +129,7 @@ pub struct BvhQuality{pub baseline:f64,pub current:f64,pub ratio:Option<f64>,pub
 #[derive(Clone)]
 pub struct Bvh{triangles:TrianglePages,root:Option<Node>,paths:Arc<Vec<Vec<bool>>>,objects:Arc<std::collections::BTreeMap<u32,Vec<usize>>>,baseline_cost:f64}
 impl Bvh{
+ pub fn flat_snapshot(&self)->FlatTraversal{let mut f=FlatTraversal{nodes:Vec::new(),triangles:self.triangles.clone()};if let Some(r)=&self.root{f.append(r);}f}
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
@@ -225,6 +246,12 @@ impl Bvh{
  for i in 0..5{assert_eq!(Arc::ptr_eq(&old.triangles.pages[i],&next.triangles.pages[i]),i!=1);}
  let o=[768.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(old.intersect(o,d,0.001,10.).unwrap().t,4.);assert_eq!(next.intersect(o,d,0.001,10.).unwrap().t,2.);
  assert_eq!(next.triangles.to_vec().len(),1025);
+ }
+ #[test]fn flat_snapshot_parity(){
+ let ts:Vec<_>=(0..1025).map(|i|Triangle{vertices:[[i as f32*2.,0.,0.],[i as f32*2.+1.,0.,0.],[i as f32*2.,1.,0.]],material:0,object:i}).collect();
+ let mut b=Bvh::with_binned(ts,true).unwrap();let f=b.flat_snapshot();
+ for i in 0..2050{let o=[i as f32+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(f.occluded(o,d,0.001,10.),b.occluded(o,d,0.001,10.));}
+ b.translate_object(0,[0.,0.,2.]).unwrap();assert!(!f.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));assert!(b.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
