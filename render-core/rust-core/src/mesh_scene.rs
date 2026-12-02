@@ -27,11 +27,11 @@ impl MeshScene{
  }
  Self{bvh:Bvh::new(t).unwrap(),materials:vec![([0.75;3],0.),([0.75,0.08,0.06],0.),([0.08,0.65,0.12],0.),([0.75;3],12.)]}
  }
- pub fn laboratory()->Self{
+ pub fn laboratory(light:[f32;5])->Self{
  let mut t=Vec::new();
- face(&mut t,[-1.,0.,-1.],[1.,0.,1.],1,true,0,0);
- face(&mut t,[-0.35,2.,-0.35],[0.35,2.,0.35],1,false,3,1);
- face(&mut t,[-1.,0.,-1.],[1.,2.,-1.],2,true,0,2);
+ face(&mut t,[-3.,0.,-1.],[3.,0.,3.],1,true,0,0);
+ face(&mut t,[light[0]-light[3],light[1],light[2]-light[4]],[light[0]+light[3],light[1],light[2]+light[4]],1,false,3,1);
+ face(&mut t,[-3.,0.,-1.],[3.,3.,-1.],2,true,0,2);
  for (i,mesh) in [crate::specimens::ribbon(4,10),crate::specimens::wedge(0,11),crate::specimens::leaf(0,12),crate::specimens::recessed(0,13)].into_iter().enumerate(){
  let mut lo=[f32::INFINITY;3];let mut hi=[f32::NEG_INFINITY;3];
  for tri in &mesh{for p in tri.vertices{for k in 0..3{lo[k]=lo[k].min(p[k]);hi[k]=hi[k].max(p[k]);}}}
