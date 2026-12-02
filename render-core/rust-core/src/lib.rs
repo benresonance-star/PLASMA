@@ -46,3 +46,5 @@ pub mod denoise;
 pub mod backend;
 
 pub mod temporal;
+
+pub mod gpu_scene;
