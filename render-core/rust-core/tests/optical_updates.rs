@@ -77,3 +77,26 @@ fn doorway_changes_indirect_path(){
  b.refit(vec![door]).unwrap();assert_eq!(transport(&b),0.);
  }
 }
+
+#[test]
+fn optical_material_changes_invalidate_global_light(){
+ use plasma_render_core::invalidation::{Revision,GeometryUpdate,classify};
+ let a=Revision{geometry:1,topology:1,materials:1,lighting:1,camera:1,integrator:1,display:1,branch:1};
+ // Color, transmission and emission are all optical material revisions.
+ for materials in [2,3,4]{
+ let p=classify(a,Revision{materials,..a});
+ assert_eq!(p.geometry,GeometryUpdate::Reuse);
+ assert!(p.reset_accumulation&&p.invalidate_radiance_cache&&p.redraw);
+ }
+ let p=classify(a,Revision{lighting:2,..a});
+ assert_eq!(p.geometry,GeometryUpdate::Reuse);
+ assert!(p.reset_accumulation&&p.invalidate_radiance_cache);
+}
+#[test]
+fn optical_branch_and_undo_invalidate(){
+ use plasma_render_core::invalidation::{Revision,GeometryUpdate,classify};
+ let a=Revision{geometry:1,topology:1,materials:1,lighting:1,camera:1,integrator:1,display:1,branch:1};
+ let b=Revision{materials:2,..a};
+ for (old,new) in [(a,b),(b,a)]{let p=classify(old,new);assert_eq!(p.geometry,GeometryUpdate::Reuse);assert!(p.reset_accumulation&&p.invalidate_radiance_cache);}
+ let p=classify(a,Revision{branch:2,..a});assert_eq!(p.geometry,GeometryUpdate::Rebuild);assert!(p.reset_accumulation&&p.invalidate_radiance_cache);
+}
