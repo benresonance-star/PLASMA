@@ -82,7 +82,7 @@ fn viewport_demo()->std::io::Result<()>{
  let door=ts.len()-2;let original=[ts[door].vertices,ts[door+1].vertices];
  let a=SceneRevision{branch:1,topology:1,geometry:1};let mut s=Service::new(DerivedScene::new(Bvh::with_binned(ts,true).unwrap(),a));
  let camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
- let (w,h)=(256usize,192usize);
+ let (w,h)=if std::env::var_os("PRC_VIEWPORT_HALF").is_some(){(128usize,96usize)}else{(256usize,192usize)};
  let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
  let hit=|o,d|match scene.bvh().intersect(o,d,0.001,1e9){Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};let c=match h.material{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]};Hit{t:h.t,n,ng:n,c,e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
  let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();trace(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true)

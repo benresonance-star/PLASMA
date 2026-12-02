@@ -2,7 +2,7 @@
 use crate::{persistent::{Service,RenderJob},world_changes::{DerivedScene,SceneRevision},scene::V};
 use std::{collections::BTreeMap,sync::Arc};
 pub type Sampler=Arc<dyn Fn(&DerivedScene,usize,u32)->V+Send+Sync>;
-struct View{width:usize,height:usize,camera:u64,moving:bool,sampler:Sampler,job:Option<RenderJob>}
+struct View{width:usize,height:usize,camera:u64,moving:bool,sampler:Sampler,job:Option<RenderJob>,target:u32,batch:u32}
 pub struct Frame{pub revision:SceneRevision,pub camera:u64,pub width:usize,pub height:usize,pub samples:u32,pub pixels:Vec<V>}
 pub struct Controller{views:BTreeMap<u64,View>,foreground:Option<u64>,cursor:usize}
 impl Controller{
@@ -10,12 +10,13 @@ impl Controller{
  pub fn configure(&mut self,s:&mut Service,id:u64,w:usize,h:usize,camera:u64,sampler:Sampler)->Result<(),&'static str>{
  s.configure(id,w,h,camera)?;s.pause(id)?;
  let job=self.views.remove(&id).and_then(|v|v.job);
- self.views.insert(id,View{width:w,height:h,camera,moving:false,sampler,job});Ok(())
+ self.views.insert(id,View{width:w,height:h,camera,moving:false,sampler,job,target:64,batch:4});Ok(())
  }
  pub fn navigating(&mut self,s:&mut Service,id:u64,moving:bool,camera:u64,sampler:Sampler)->Result<(),&'static str>{
  let v=self.views.get_mut(&id).ok_or("unknown viewport")?;
  s.configure(id,v.width,v.height,camera)?;if moving&&!v.moving{s.pause(id)?;}v.camera=camera;v.moving=moving;v.sampler=sampler;Ok(())
  }
+ pub fn budget(&mut self,id:u64,target:u32,batch:u32)->Result<(),&'static str>{if target==0||batch==0||batch>16{return Err("invalid sample budget")}let v=self.views.get_mut(&id).ok_or("unknown viewport")?;v.target=target;v.batch=batch;Ok(())}
  pub fn focus(&mut self,s:&mut Service,id:u64)->Result<(),&'static str>{if !self.views.contains_key(&id){return Err("unknown viewport")}s.set_foreground(id)?;self.foreground=Some(id);Ok(())}
  pub fn tick(&mut self,s:&mut Service)->Result<(),&'static str>{
  for v in self.views.values_mut(){if v.job.as_mut().is_some_and(|j|j.ready()){let j=v.job.take().unwrap();let _=s.finish_job(j);}}
@@ -23,7 +24,7 @@ impl Controller{
  for id in ids{let v=self.views.get_mut(&id).unwrap();
  if v.moving||v.job.is_some()||s.active_jobs()>=2{continue}
  let samples=s.sample_count(id).ok_or("unknown viewport")?;
- if samples<64{let sample=v.sampler.clone();v.job=Some(s.launch(id,(64-samples).min(if samples==0{1}else{4}),move|scene,i,f|sample(scene,i,f))?);}
+ if samples<v.target{let sample=v.sampler.clone();v.job=Some(s.launch(id,(v.target-samples).min(if samples==0{1}else{v.batch}),move|scene,i,f|sample(scene,i,f))?);}
  }Ok(())
  }
  pub fn frame(&self,s:&Service,id:u64)->Option<Frame>{let v=self.views.get(&id)?;if v.moving{return None}let (samples,pixels)=s.image(id)?;if samples==0{return None}Some(Frame{revision:s.scene().revision(),camera:v.camera,width:v.width,height:v.height,samples,pixels})}

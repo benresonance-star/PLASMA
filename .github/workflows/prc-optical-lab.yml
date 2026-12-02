@@ -54,6 +54,12 @@ jobs:
           cd evidence/viewport
           PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
           python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Half-resolution preview benchmark
+        run: |
+          mkdir -p evidence/viewport-half
+          cd evidence/viewport-half
+          PRC_VIEWPORT_HALF=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
