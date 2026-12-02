@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use crate::{scene::V,triangle::{Triangle,TriangleHit}};
 #[derive(Clone,Copy)]
 struct Bounds{lo:V,hi:V}
@@ -12,23 +13,23 @@ impl Bounds{
  }
 }
 #[derive(Clone)]
-enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
+enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Arc<Node>,Arc<Node>)}
 impl Node{
  fn refit(&mut self,ts:&[Triangle])->Bounds{
  match self{
  Self::Leaf(b,ids)=>{*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();*b},
- Self::Branch(b,l,r)=>{*b=l.refit(ts).union(r.refit(ts));*b}
+ Self::Branch(b,l,r)=>{*b=Arc::make_mut(l).refit(ts).union(Arc::make_mut(r).refit(ts));*b}
  }}
  fn refit_dirty(&mut self,ts:&[Triangle],dirty:&[bool],stats:&mut RefitStats)->bool{
  match self{
  Self::Leaf(b,ids)=>{if !ids.iter().any(|&i|dirty[i]){return false} *b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;true},
- Self::Branch(b,l,r)=>{let a=l.refit_dirty(ts,dirty,stats);let c=r.refit_dirty(ts,dirty,stats);if a||c{*b=l.bounds().union(r.bounds());stats.branches+=1;true}else{false}}
+ Self::Branch(b,l,r)=>{let a=Arc::make_mut(l).refit_dirty(ts,dirty,stats);let c=Arc::make_mut(r).refit_dirty(ts,dirty,stats);if a||c{*b=l.bounds().union(r.bounds());stats.branches+=1;true}else{false}}
  }}
  fn index_paths(&self,path:&mut Vec<bool>,paths:&mut [Vec<bool>]){
  match self{Self::Leaf(_,ids)=>{for &i in ids{paths[i]=path.clone();}},Self::Branch(_,l,r)=>{path.push(false);l.index_paths(path,paths);path.pop();path.push(true);r.index_paths(path,paths);path.pop();}}
  }
  fn refit_path(&mut self,ts:&[Triangle],path:&[bool],stats:&mut RefitStats){
- match self{Self::Leaf(b,ids)=>{debug_assert!(path.is_empty());*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;},Self::Branch(b,l,r)=>{if path[0]{r.refit_path(ts,&path[1..],stats)}else{l.refit_path(ts,&path[1..],stats)}*b=l.bounds().union(r.bounds());stats.branches+=1;}}
+ match self{Self::Leaf(b,ids)=>{debug_assert!(path.is_empty());*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();stats.leaves+=1;},Self::Branch(b,l,r)=>{if path[0]{Arc::make_mut(r).refit_path(ts,&path[1..],stats)}else{Arc::make_mut(l).refit_path(ts,&path[1..],stats)}*b=l.bounds().union(r.bounds());stats.branches+=1;}}
  }
  fn quality_cost(&self)->f64{
  match self{Self::Leaf(b,ids)=>b.area() as f64*ids.len() as f64,Self::Branch(b,l,r)=>b.area() as f64+l.quality_cost()+r.quality_cost()}
@@ -57,7 +58,7 @@ impl Node{
  }}
  let split=if best.0.is_finite(){let (_,axis,k,lo,span)=best;let bin=|i:usize|(((centers[i][axis]-lo)/span*N as f32) as usize).min(N-1);let (left,right):(Vec<_>,Vec<_>)=ids.iter().copied().partition(|&i|bin(i)<k);if left.is_empty()||right.is_empty(){None}else{Some((left,right))}}else{None};
  let (left,right)=split.unwrap_or_else(||{let right=ids.split_off(ids.len()/2);(ids,right)});
- return Self::Branch(b,Box::new(Self::build(bounds,centers,left,true)),Box::new(Self::build(bounds,centers,right,true)));
+ return Self::Branch(b,Arc::new(Self::build(bounds,centers,left,true)),Arc::new(Self::build(bounds,centers,right,true)));
  }
  let mut best=(f32::INFINITY,ids.clone(),ids.len()/2);
  for axis in 0..3{
@@ -70,7 +71,7 @@ impl Node{
  if let Some(i)=axis_split{best=(axis_cost,order,i);}
  }
  ids=best.1;let right=ids.split_off(best.2);
- Self::Branch(b,Box::new(Self::build(bounds,centers,ids,false)),Box::new(Self::build(bounds,centers,right,false)))
+ Self::Branch(b,Arc::new(Self::build(bounds,centers,ids,false)),Arc::new(Self::build(bounds,centers,right,false)))
  }
  fn blocked(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32)->bool{match self{Self::Leaf(b,ids)=>b.hit(o,d,min,max)&&ids.iter().any(|&i|ts[i].intersect(o,d,min,max).is_some()),Self::Branch(b,l,r)=>b.hit(o,d,min,max)&&(l.blocked(ts,o,d,min,max)||r.blocked(ts,o,d,min,max))}}
  fn query(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
@@ -94,12 +95,12 @@ pub struct RefitStats{pub triangles:usize,pub leaves:usize,pub branches:usize}
 #[derive(Debug,Clone,Copy)]
 pub struct BvhQuality{pub baseline:f64,pub current:f64,pub ratio:Option<f64>,pub rebuild_recommended:bool}
 #[derive(Clone)]
-pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Vec<Vec<bool>>,objects:std::collections::BTreeMap<u32,Vec<usize>>,baseline_cost:f64}
+pub struct Bvh{triangles:Vec<Triangle>,root:Option<Node>,paths:Arc<Vec<Vec<bool>>>,objects:Arc<std::collections::BTreeMap<u32,Vec<usize>>>,baseline_cost:f64}
 impl Bvh{
  pub fn new(triangles:Vec<Triangle>)->Result<Self,&'static str>{Self::with_binned(triangles,std::env::var_os("PRC_BINNED_BVH").is_some())}
  pub fn with_binned(triangles:Vec<Triangle>,binned:bool)->Result<Self,&'static str>{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
- let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}let baseline_cost=root.as_ref().map_or(0.,Node::quality_cost);Ok(Self{triangles,root,paths,objects,baseline_cost})
+ let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};let mut paths=vec![Vec::new();triangles.len()];if let Some(r)=&root{r.index_paths(&mut Vec::new(),&mut paths);}let mut objects=std::collections::BTreeMap::<u32,Vec<usize>>::new();for (i,t) in triangles.iter().enumerate(){objects.entry(t.object).or_default().push(i);}let baseline_cost=root.as_ref().map_or(0.,Node::quality_cost);Ok(Self{triangles,root,paths:Arc::new(paths),objects:Arc::new(objects),baseline_cost})
  }
  /// Refit unchanged triangle topology; caller must preserve triangle index identity.
  pub fn refit(&mut self,triangles:Vec<Triangle>)->Result<(),&'static str>{
@@ -195,6 +196,14 @@ impl Bvh{
  b.translate_object(17,[10000.,0.,0.]).unwrap();assert!(b.quality(1.5).unwrap().rebuild_recommended);
  b.translate_object(17,[-10000.,0.,0.]).unwrap();assert_eq!(b.quality(1.5).unwrap().ratio,Some(1.));
  assert!(b.quality(f64::NAN).is_err());
+ }
+ #[test]fn snapshot_shares_unchanged_branches(){
+ let ts:Vec<_>=(0..128).map(|i|Triangle{vertices:[[i as f32*3.,0.,0.],[i as f32*3.+1.,0.,0.],[i as f32*3.,1.,0.]],material:0,object:i}).collect();
+ let old=Bvh::with_binned(ts,false).unwrap();let mut next=old.clone();
+ next.translate_object(0,[0.,0.,2.]).unwrap();
+ assert!(Arc::ptr_eq(&old.paths,&next.paths));assert!(Arc::ptr_eq(&old.objects,&next.objects));
+ match (old.root.as_ref().unwrap(),next.root.as_ref().unwrap()){(Node::Branch(_,l,r),Node::Branch(_,a,b))=>assert_ne!(Arc::ptr_eq(l,a),Arc::ptr_eq(r,b)),_=>panic!("expected branches")}
+ let o=[0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(old.intersect(o,d,0.001,10.).unwrap().t,4.);assert_eq!(next.intersect(o,d,0.001,10.).unwrap().t,2.);
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
