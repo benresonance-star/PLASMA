@@ -27,16 +27,25 @@ fn main()->std::io::Result<()>{
  let mesh=plasma_render_core::mesh_scene::MeshScene::cornell();
  let use_mesh=std::env::args().any(|a|a=="--mesh");
  let hit=|o,v|if use_mesh{mesh.hit(o,v)}else{cornell(o,v)};
+ let workers=std::env::var("PRC_THREADS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&n|n>0).unwrap_or_else(||std::thread::available_parallelism().map_or(1,|n|n.get())).min(n);
  for white in [false,true]{
- let mut f=File::create(if white{"white.ppm"}else{"material.ppm"})?;
- write!(f,"P6\n{} {}\n255\n",n,n)?;
- for y in 0..n{for x in 0..n{
+ let start=std::time::Instant::now();
+ let mut pixels=vec![0u8;n*n*3];
+ let rows=(n+workers-1)/workers;
+ std::thread::scope(|scope|{for (chunk,buf) in pixels.chunks_mut(rows*n*3).enumerate(){let hit=&hit;scope.spawn(move ||{
+ for (local,pixel) in buf.chunks_exact_mut(3).enumerate(){let y=chunk*rows+local/n;let x=local%n;
+
+
  let mut sum=[0.;3];for frame in 0..spp{
  let mut r=Rng(((y*n+x) as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));
  let(o,v)=camera([(x as f32+r.next_f32())/n as f32*2.-1.,(y as f32+r.next_f32())/n as f32*2.-1.]);
- sum=add(sum,trace(&hit,o,v,&mut r,white));
+ sum=add(sum,trace(hit,o,v,&mut r,white));
  }
- let p=rgb(scale(sum,0.5/spp as f32)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8});f.write_all(&p)?;
- }}
+ let p=rgb(scale(sum,0.5/spp as f32)).map(|x|{let x=x.max(0.);let m=x/(1.+x);let s=if m<=0.0031308{12.92*m}else{1.055*m.powf(1./2.4)-0.055};(s*255.+0.5) as u8});pixel.copy_from_slice(&p);
+ }
+ });}});
+ let mut f=File::create(if white{"white.ppm"}else{"material.ppm"})?;
+ write!(f,"P6\n{} {}\n255\n",n,n)?;f.write_all(&pixels)?;
+ eprintln!("white={} workers={} seconds={:.3}",white,workers,start.elapsed().as_secs_f64());
  }Ok(())
 }
