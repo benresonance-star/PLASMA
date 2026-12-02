@@ -29,3 +29,5 @@ mod tests {
 #[no_mangle] pub extern "C" fn prc_ggx(n:f32)->f32 {ggx_d(n)}
 #[no_mangle] pub extern "C" fn prc_smith(n:f32)->f32 {smith(n)}
 #[no_mangle] pub extern "C" fn prc_white_material(m:u32,e:f32,p:u32)->u32 {white_override([0.2;3],m,e,p).1}
+
+pub mod scene;
