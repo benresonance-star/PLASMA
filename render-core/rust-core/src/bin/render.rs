@@ -94,9 +94,9 @@ fn viewport_demo()->std::io::Result<()>{
  let start=std::time::Instant::now();let mut saved=0;
  loop{c.tick(&mut s).unwrap();let n=s.sample_count(1).unwrap();if n>saved&&(saved==0||n>=16){let f=c.frame(&s,1).unwrap();let bytes=rgba8(&f.pixels,2.).unwrap();let mut file=File::create(format!("viewport-{name}-{}spp.ppm",f.samples))?;write!(file,"P6\n{w} {h}\n255\n")?;for p in bytes.chunks_exact(4){file.write_all(&p[..3])?;}let filter_start=std::time::Instant::now();
  let variance=s.variance(1).unwrap_or_else(||vec![0.1/n as f32;w*h]); // one-sample fallback
- let guides=plasma_render_core::viewport_guides::guides(s.scene(),&guide_camera,w,h,|m|Some(match m{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]}),&variance).unwrap();
+ let (guides,ids)=plasma_render_core::viewport_guides::guides_with_ids(s.scene(),&guide_camera,w,h,|m|Some(match m{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]}),&variance).unwrap();
  let key=plasma_render_core::viewport_filter::Key{view:1,generation:s.generation(1).unwrap(),width:w,height:h,samples:n};
- let mut filter=plasma_render_core::viewport_filter::Filter::new();filter.submit(key,f.pixels.clone(),guides).unwrap();
+ let mut filter=plasma_render_core::viewport_filter::Filter::new();filter.submit_ids(key,f.pixels.clone(),guides,Some(ids)).unwrap();
  let filtered=loop{if let Some(result)=filter.poll(key){break result.unwrap()}if filter_start.elapsed().as_secs()>30{return Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"filter timeout"))}std::thread::sleep(std::time::Duration::from_millis(1));};
  let bytes=rgba8(&filtered,2.).unwrap();let mut file=File::create(format!("viewport-{name}-{n}spp-denoised.ppm"))?;write!(file,"P6\n{w} {h}\n255\n")?;for p in bytes.chunks_exact(4){file.write_all(&p[..3])?;}
  eprintln!("VIEWPORT_FILTER {name} spp={n} seconds={}",filter_start.elapsed().as_secs_f64());

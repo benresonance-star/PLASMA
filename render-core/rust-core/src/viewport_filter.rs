@@ -1,15 +1,18 @@
 //! Display-only guided filtering, with a single bounded asynchronous job.
-use crate::{denoise::{Guide,atrous},scene::V};
+use crate::{denoise::{Guide,atrous_ids},scene::V};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Key{pub view:u64,pub generation:u64,pub width:usize,pub height:usize,pub samples:u32}
 pub struct Filter{job:Option<std::sync::mpsc::Receiver<(Key,Result<Vec<V>,&'static str>)>>}
 impl Filter{
  pub fn new()->Self{Self{job:None}}
  pub fn submit(&mut self,key:Key,pixels:Vec<V>,guides:Vec<Guide>)->Result<(),&'static str>{
+ self.submit_ids(key,pixels,guides,None)
+ }
+ pub fn submit_ids(&mut self,key:Key,pixels:Vec<V>,guides:Vec<Guide>,ids:Option<Vec<Option<(u32,u32)>>>) -> Result<(),&'static str>{
  if self.job.is_some(){return Err("filter busy")}
  if key.samples==0||key.width.checked_mul(key.height)!=Some(pixels.len())||pixels.len()!=guides.len()||pixels.len()>4194304{return Err("invalid filter input")}
  let (tx,rx)=std::sync::mpsc::sync_channel(1);
- std::thread::Builder::new().name("viewport-filter".into()).spawn(move||{let passes=if key.samples<=4{3}else{2};let result=atrous(&pixels,&guides,key.width,key.height,passes);let _=tx.send((key,result));}).map_err(|_|"filter spawn failed")?;
+ std::thread::Builder::new().name("viewport-filter".into()).spawn(move||{let passes=if key.samples<=4{3}else{2};let result=atrous_ids(&pixels,&guides,ids.as_deref(),key.width,key.height,passes);let _=tx.send((key,result));}).map_err(|_|"filter spawn failed")?;
  self.job=Some(rx);Ok(())
  }
  pub fn poll(&mut self,current:Key)->Option<Result<Vec<V>,&'static str>>{

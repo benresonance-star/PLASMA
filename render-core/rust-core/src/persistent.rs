@@ -9,7 +9,7 @@ pub struct Service{scene:Arc<DerivedScene>,views:BTreeMap<u64,View>,serial:u64,l
 fn luminance(v:V)->f64{0.2722287*v[0] as f64+0.6740818*v[1] as f64+0.0536895*v[2] as f64}
 struct JobPermit(Arc<AtomicUsize>);
 impl Drop for JobPermit{fn drop(&mut self){self.0.fetch_sub(1,Ordering::AcqRel);}}
-pub struct RenderJob{ticket:Ticket,worker:std::sync::mpsc::Receiver<Option<(Vec<V>,Vec<f64>)>>,result:Option<Option<Vec<V>>>}
+pub struct RenderJob{ticket:Ticket,worker:std::sync::mpsc::Receiver<Option<(Vec<V>,Vec<f64>)>>,result:Option<Option<(Vec<V>,Vec<f64>)>>}
 impl RenderJob{pub fn ready(&mut self)->bool{if self.result.is_some(){return true}match self.worker.try_recv(){Ok(v)=>{self.result=Some(v);true},Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.result=Some(None);true},Err(_)=>false}}}
 #[derive(Debug,PartialEq,Eq)]
 pub enum Maintenance{Idle,Started,Running,Adopted,Discarded}
