@@ -33,7 +33,14 @@ impl MeshScene{
  face(&mut t,[-0.35,2.,-0.35],[0.35,2.,0.35],1,false,3,1);
  face(&mut t,[-1.,0.,-1.],[1.,2.,-1.],2,true,0,2);
  for (i,mesh) in [crate::specimens::ribbon(4,10),crate::specimens::wedge(0,11),crate::specimens::leaf(0,12),crate::specimens::recessed(0,13)].into_iter().enumerate(){
- for mut tri in mesh{for p in &mut tri.vertices{p[0]=p[0]*0.36+if i%2==0{-0.5}else{0.35};p[1]=p[1]*0.36+0.4;p[2]=p[2]*0.36+if i<2{0.4}else{-0.5};}t.push(tri);}
+ let mut lo=[f32::INFINITY;3];let mut hi=[f32::NEG_INFINITY;3];
+ for tri in &mesh{for p in tri.vertices{for k in 0..3{lo[k]=lo[k].min(p[k]);hi[k]=hi[k].max(p[k]);}}}
+ let x=if i%2==0{-0.45}else{0.45};let z=if i<2{0.45}else{-0.45};
+ let scale=0.70/(hi[0]-lo[0]).max(hi[2]-lo[2]);
+ let top=0.18;
+ for mut tri in mesh{for p in &mut tri.vertices{p[0]=(p[0]-(lo[0]+hi[0])*0.5)*scale+x;p[1]=(p[1]-lo[1])*scale+top;p[2]=(p[2]-(lo[2]+hi[2])*0.5)*scale+z;}t.push(tri);}
+ let a=[x-0.39,0.,z-0.39];let b=[x+0.39,top,z+0.39];
+ for k in 0..3{for positive in [false,true]{face(&mut t,a,b,k,positive,0,20+i as u32);}}
  }
  Self{bvh:Bvh::new(t).unwrap(),materials:vec![([0.75;3],0.),([0.75;3],0.),([0.75;3],0.),([0.75;3],12.),([0.22,0.08,0.035],0.)]}
  }
