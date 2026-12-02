@@ -5,6 +5,11 @@ on:
     paths:
       - 'render-core/rust-core/**'
       - '.github/workflows/prc-rust.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'render-core/rust-core/**'
+      - '.github/workflows/prc-rust.yml'
   workflow_dispatch:
 permissions:
   contents: read
