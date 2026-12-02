@@ -32,14 +32,21 @@ fn coat_eval(n:V,wo:V,wi:V,c:V,rough:f32,coated:bool,vndf:bool)->(V,f32){
  let spec=f*d*g(nv)*g(nl)/(4.*nv*nl);
  (add(scale(c,(1.-fi)*(1.-fo)/pi),[spec;3]),0.5*nl/pi+0.5*if vndf{d*g(nv)/(4.*nv)}else{d*nh/(4.*vh)})
 }
-fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool)->V{
+fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool)->V{
  let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let pi=std::f32::consts::PI;
  for b in 0..8{
- let h=hit(o,v);if h.t>1e8{if sky&&v[1]>0.{l=add(l,scale(th,1.));}break}
+ let h=hit(o,v);if h.t>1e8{if sky&&v[1]>0.{l=add(l,scale(th,if sky_mis&&b>0{power(prev,0.5/pi)}else{1.}));}break}
  if h.e>0.{if v[1]>0.{l=add(l,scale(th,h.e*if b==0{1.}else{power(prev,light_pdf(h.t,v[1],light))}));}break}
  let c=if white{[0.75;3]}else{ap1(h.c)};let coated=h.m==4&&!white;
  let wo=scale(v,-1.);let n=h.n;let ng=h.ng;
  o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
+ if sky&&sky_mis{
+ let y=r.next_f32();let phi=2.*pi*r.next_f32();let rad=(1.-y*y).sqrt();
+ let dir=[rad*phi.cos(),y,rad*phi.sin()];let nl=dot(n,dir);let pdf=0.5/pi;
+ if nl>0.&&dot(ng,dir)>0.&&!blocked(o,dir,1e8){
+ let(f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);
+ l=add(l,scale(mul(th,f),nl/pdf*if b==7{1.}else{power(pdf,p)}));
+ }}
  if !sky{let lp=[light[0]+(2.*r.next_f32()-1.)*light[3],light[1],light[2]+(2.*r.next_f32()-1.)*light[4]];
  let d=add(lp,scale(o,-1.));let dist=dot(d,d).sqrt();let dir=scale(d,1./dist);let nl=dot(n,dir);
  if nl>0.&&dot(h.ng,dir)>0.&&dir[1]>0.&&!blocked(o,dir,dist-0.003){
@@ -63,6 +70,7 @@ fn main()->std::io::Result<()>{
  let exposure=std::env::var("PRC_EV").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(-1.).clamp(-8.,8.).exp2();
  let rough=std::env::var("PRC_ROUGHNESS").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(0.15).clamp(0.05,1.);
  let legacy_shadow=std::env::var_os("PRC_LEGACY_SHADOW").is_some();
+ let sky_mis=std::env::var_os("PRC_SKY_MIS").is_some();
  let vndf=std::env::var_os("PRC_VNDF").is_some();
  let adaptive=std::env::args().any(|a|a=="--adaptive");
  let lab=std::env::args().any(|a|a=="--lab");
@@ -100,7 +108,7 @@ fn main()->std::io::Result<()>{
  let mut r=Rng(((y*n+x) as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));
  let uv=[(x as f32+r.next_f32())/n as f32*2.-1.,(y as f32+r.next_f32())/n as f32*2.-1.];
  let(o,v)=if obj.is_some(){arch_camera(uv)}else if lab{let o=if specimen.is_some(){[0.,0.95,1.35]}else{[0.,1.65,2.45]};let forward=normalize(add([0.,0.30,0.],scale(o,-1.)));let up=normalize(cross([1.,0.,0.],forward));(o,normalize(add(add(forward,[uv[0]*0.40,0.,0.]),scale(up,-uv[1]*0.40))))}else{camera(uv)};
- let sample=trace(&counted_hit,&counted_blocked,o,v,&mut r,white,light,rough,vndf,obj.is_some());sum=add(sum,sample);count+=1;
+ let sample=trace(&counted_hit,&counted_blocked,o,v,&mut r,white,light,rough,vndf,obj.is_some(),sky_mis);sum=add(sum,sample);count+=1;
  let lum=dot(sample,[0.272229,0.674082,0.053689]);let delta=lum-mean;mean+=delta/count as f32;m2+=delta*(lum-mean);
  if adaptive&&count>=32&&count%8==0{let se=(m2/((count-1) as f32*count as f32)).sqrt();if se<0.005+0.03*mean.abs(){break}}
  }

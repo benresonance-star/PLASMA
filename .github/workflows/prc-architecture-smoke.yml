@@ -64,6 +64,7 @@ jobs:
       fail-fast: false
       matrix:
         view: [longitudinal, upper]
+        sampling: [baseline, mis]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -102,10 +103,11 @@ jobs:
             transverse) eye=0,1.8,3; target=0,3,-3;;
             upper) eye=-8,7,0; target=8,3,0;;
           esac
-          timeout 240s env PRC_OBJ=/tmp/sponza-m.obj PRC_EYE=$eye PRC_TARGET=$target PRC_SIZE=512 PRC_SPP=32 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 ../render-core/rust-core/target/release/render
+          if [ "${{ matrix.sampling }}" = mis ]; then export PRC_SKY_MIS=1; fi
+          timeout 240s env PRC_OBJ=/tmp/sponza-m.obj PRC_EYE=$eye PRC_TARGET=$target PRC_SIZE=512 PRC_SPP=16 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 ../render-core/rust-core/target/release/render
           python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sponza-refined-${{ matrix.view }}
+          name: sponza-mis-${{ matrix.view }}-${{ matrix.sampling }}
           path: evidence/
