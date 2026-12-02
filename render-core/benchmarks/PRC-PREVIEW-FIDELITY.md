@@ -1,6 +1,6 @@
 # PRC — progressive preview fidelity gate
 
-Status: implementation candidate; CI evidence required before qualification.
+Status: CPU preview fidelity gate passed on source commit `0529d69d4edb6814378377b6dec9828c7c548570`. Full render-core integration and GPU/viewport qualification remain open.
 
 ## Contract
 
@@ -20,3 +20,18 @@ The PRC preview fidelity qualification workflow runs exact 80-spp fixed and 96-s
 ## Follow-up
 
 Use the evidence to choose whether to retain the filter. Next: sample-aware geometry guides, separate diffuse/specular transport buffers, normal/roughness/reflection-distance guides, then temporal reprojection with explicit disocclusion/revision rejection. GPU/RTX and actual viewport integration remain separate validation gates. Never approve main integration or silently replace final-quality transport with preview output.
+
+## Recorded evidence — 0529d69
+
+- [Successful preview-fidelity workflow](https://github.com/benresonance-star/PLASMA/actions/runs/46982865528) and [render evidence artifact](https://github.com/benresonance-star/PLASMA/actions/runs/46982865528/artifacts/15660662721).
+- Native tests and release build passed in the same workflow. Fixed and adaptive progressive HDR and PPM matched their one-shot counterparts byte-for-byte despite varying worker count. Fixed total = 327,680 samples / 2,486,121 ray queries; adaptive total = 340,288 samples / 2,589,128 ray queries for both execution modes.
+- 192 × 192, 16 spp against independently offset 384 spp reference, two workers:
+
+| Scene | Raw matte RMSE | Filtered matte RMSE | Reduction | Protected primary pixels | Maximum protected change |
+|---|---:|---:|---:|---:|---:|
+| Cornell | 0.076088 | 0.053793 | 29.30% | 779 | 0 |
+| Ribbon | 0.035515 | 0.015682 | 55.84% | 3,037 | 0 |
+
+Raw HDR and PPM matched with filtering enabled/disabled in both scenes. End-to-end paired timings: Cornell 0.626 s raw / 0.663 s filtered; ribbon 0.611 s raw / 0.650 s filtered. These are wall times on small fixtures, not isolated filter overhead or a general render speedup.
+
+Visual inspection: substantial diffuse noise suppression; shape, visible contact shadows and ceiling emitter preserved. Glossy ribbon retains visible noise by design; the existing controlled strip reflection is still not strongly defined even in the reference. Low-roughness optical qualification remains open. Center-ray class masks are not a guarantee of all mixed-subpixel or indirect specular fidelity.
