@@ -55,3 +55,25 @@ fn reflected_ray_sees_off_axis_edit(){
  assert_eq!(b.intersect(o,reflected,0.001,100.).map(|h|h.object),fresh.intersect(o,reflected,0.001,100.).map(|h|h.object));
  }
 }
+
+fn visible_segment(b:&Bvh,a:[f32;3],c:[f32;3])->bool{
+ let d:[f32;3]=std::array::from_fn(|i|c[i]-a[i]);
+ let len=d.iter().map(|x|x*x).sum::<f32>().sqrt();
+ !b.occluded(a,d.map(|x|x/len),0.001,len-0.001)
+}
+#[test]
+fn doorway_changes_indirect_path(){
+ // Prescribed source -> diffuse bounce -> remote receiver path.
+ let door=Triangle{vertices:[[5.,-2.,-2.],[5.,4.,-2.],[5.,-2.,4.]],material:0,object:1};
+ let mut opened=door;for v in &mut opened.vertices{v[2]+=10.;}
+ let source=[1.,2.,0.];let bounce=[2.,0.,0.];let receiver=[9.,1.,0.];
+ let transport=|b:&Bvh|if visible_segment(b,source,bounce)&&visible_segment(b,bounce,receiver){0.25f32}else{0.};
+ for binned in [false,true]{
+ let mut b=Bvh::with_binned(vec![door],binned).unwrap();
+ assert_eq!(transport(&b),0.);
+ b.refit(vec![opened]).unwrap();
+ let fresh=Bvh::with_binned(vec![opened],binned).unwrap();
+ assert_eq!(transport(&b),0.25);assert_eq!(transport(&b),transport(&fresh));
+ b.refit(vec![door]).unwrap();assert_eq!(transport(&b),0.);
+ }
+}
