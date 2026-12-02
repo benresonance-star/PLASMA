@@ -34,6 +34,13 @@ jobs:
         run: |
           PRC_LIGHT=strip PRC_SPECIMEN=0 PRC_SIZE=768 PRC_SPP=64 PRC_ROUGHNESS=0.08 PRC_EV=0 target/release/render --lab
           python -c 'from PIL import Image; [Image.open(n+".ppm").save("strip-"+n+".png") for n in ("white","material")]'
+      - name: Matched roughness sweep
+        working-directory: render-core/rust-core
+        run: |
+          for rough in 0.05 0.15 0.35 0.65; do
+            PRC_LIGHT=strip PRC_SPECIMEN=0 PRC_SIZE=512 PRC_SPP=128 PRC_ROUGHNESS=$rough PRC_EV=0 target/release/render --lab
+            python -c "from PIL import Image; Image.open('material.ppm').save('roughness-$rough.png')"
+          done
       - name: CPU performance qualification
         working-directory: render-core/rust-core
         run: |
@@ -52,6 +59,7 @@ jobs:
             render-core/rust-core/laboratory-*.png
             render-core/rust-core/lacquer-*.png
             render-core/rust-core/strip-*.png
+            render-core/rust-core/roughness-*.png
             render-core/rust-core/performance.jsonl
             render-core/rust-core/cpu-*.txt
             render-core/rust-core/cpu-counters.csv
