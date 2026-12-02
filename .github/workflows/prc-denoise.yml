@@ -2,6 +2,9 @@ name: PRC denoising qualification
 on:
   push:
     branches: [render-core/denoise-integration]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/prc-denoise.yml', 'render-core/rust-core/**']
   workflow_dispatch:
 jobs:
   compare:
@@ -17,7 +20,23 @@ jobs:
           export PRC_SIZE=256 PRC_SPECIMEN=0 PRC_LIGHT=strip PRC_MATERIAL_ONLY=1 PRC_EV=0
           PRC_SPP=512 target/release/render --lab
           cp material.ppm reference.ppm
-          PRC_DENOISE=1 PRC_SPP=32 target/release/render --lab --progressive
+          PRC_GUIDES=1 PRC_DENOISE=1 PRC_SPP=32 target/release/render --lab --progressive
+          mkdir -p parity
+          for threads in 1 2 4; do
+            for mode in legacy fast; do
+              for repeat in 1 2 3; do
+                if [ "$mode" = legacy ]; then
+                  PRC_LEGACY_SHADOW=1 PRC_THREADS=$threads PRC_SPP=16 target/release/render --lab
+                else
+                  PRC_THREADS=$threads PRC_SPP=16 target/release/render --lab
+                fi
+                cp material.ppm parity/$threads-$mode-$repeat.ppm
+              done
+            done
+          done
+          sha256sum parity/*.ppm > shadow-parity.txt
+          test "$(sha256sum parity/*.ppm | cut -d' ' -f1 | sort -u | wc -l)" -eq 1
+          cp material-32spp.ppm material.ppm
           python - <<'PY'
           from PIL import Image
           import numpy as np, glob, json
@@ -36,3 +55,5 @@ jobs:
             render-core/rust-core/*.png
             render-core/rust-core/performance.jsonl
             render-core/rust-core/denoise-quality.json
+            render-core/rust-core/*.pfm
+            render-core/rust-core/shadow-parity.txt

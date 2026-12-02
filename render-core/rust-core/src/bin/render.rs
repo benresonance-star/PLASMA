@@ -48,6 +48,7 @@ fn main()->std::io::Result<()>{
  let n=std::env::var("PRC_SIZE").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(1024).clamp(64,2048);let spp=std::env::var("PRC_SPP").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(64).clamp(1,4096);
  let exposure=std::env::var("PRC_EV").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(-1.).clamp(-8.,8.).exp2();
  let rough=std::env::var("PRC_ROUGHNESS").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()).unwrap_or(0.15).clamp(0.05,1.);
+ let legacy_shadow=std::env::var_os("PRC_LEGACY_SHADOW").is_some();
  let adaptive=std::env::args().any(|a|a=="--adaptive");
  let lab=std::env::args().any(|a|a=="--lab");
  let specimen=std::env::var("PRC_SPECIMEN").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&i|i<4);
@@ -57,7 +58,7 @@ fn main()->std::io::Result<()>{
  let build_seconds=build_start.elapsed().as_secs_f64();
  let use_mesh=std::env::args().any(|a|a=="--mesh");
  let hit=|o,v|if use_mesh||lab{mesh.hit(o,v)}else{cornell(o,v)};
- let blocked=|o,v,max|if use_mesh||lab{mesh.occluded(o,v,max)}else{cornell(o,v).t<max};
+ let blocked=|o,v,max|if legacy_shadow{hit(o,v).t<max}else if use_mesh||lab{mesh.occluded(o,v,max)}else{cornell(o,v).t<max};
  let workers=std::env::var("PRC_THREADS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&n|n>0).unwrap_or_else(||std::thread::available_parallelism().map_or(1,|n|n.get())).min(n);
  let progressive=std::env::args().any(|a|a=="--progressive");
  let passes=if progressive{let mut p=vec![4,16,64];p.retain(|&x|x<spp);p.push(spp);p}else{vec![spp]};
@@ -94,6 +95,13 @@ fn main()->std::io::Result<()>{
  let h=hit(o,v);let variance=if a.count>1{a.m2/((a.count-1) as f32*a.count as f32)}else{1.};
  guides.push(plasma_render_core::denoise::Guide{normal:h.n,albedo:if white{[0.75;3]}else{ap1(h.c)},depth:h.t,variance});
  linear.push(scale(a.sum,1./a.count.max(1) as f32));}
+ if std::env::var_os("PRC_GUIDES").is_some(){
+ for (name,values) in [("radiance",linear.clone()),("albedo",guides.iter().map(|g|g.albedo).collect::<Vec<V>>()),("normal",guides.iter().map(|g|g.normal).collect::<Vec<V>>())]{
+ let mut f=File::create(format!("{}-{}-{}spp.pfm",if white{"white"}else{"material"},name,spp))?;
+ write!(f,"PF\n{} {}\n-1.0\n",n,n)?;
+ for row in values.chunks_exact(n).rev(){for v in row{for c in v{f.write_all(&c.to_le_bytes())?;}}}
+ }
+ }
  let filtered=plasma_render_core::denoise::atrous(&linear,&guides,n,n,3).map_err(|e|std::io::Error::new(std::io::ErrorKind::InvalidData,e))?;
  let mut f=File::create(format!("{}-denoised-{}spp.ppm",if white{"white"}else{"material"},spp))?;
  write!(f,"P6\n{} {}\n255\n",n,n)?;
