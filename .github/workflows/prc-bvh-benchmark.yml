@@ -41,7 +41,7 @@ jobs:
                 cd evidence/$trial-$mode
                 unset PRC_BINNED_BVH
                 if [ "$mode" = binned ]; then export PRC_BINNED_BVH=1; fi
-                timeout 180 ../../../render-core/rust-core/target/release/render
+                timeout 180 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render"
                 sha256sum material-linear.f32 > hdr.sha256
               )
             done
