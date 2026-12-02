@@ -5,21 +5,24 @@ fn cross(a:V,b:V)->V{[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0
 fn ap1(c:V)->V{[dot(c,[0.613097,0.339523,0.047379]),dot(c,[0.070194,0.916354,0.013452]),dot(c,[0.020616,0.109570,0.869815])]}
 fn rgb(c:V)->V{[dot(c,[1.705051,-0.621792,-0.083259]),dot(c,[-0.130257,1.140805,-0.010548]),dot(c,[-0.024003,-0.128969,1.152972])]}
 fn trace(hit:&impl Fn(V,V)->Hit,mut o:V,mut v:V,r:&mut Rng,white:bool)->V{
- let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let pi=std::f32::consts::PI;
+ let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let mut delta_path=true;let pi=std::f32::consts::PI;
  for b in 0..8{
  let h=hit(o,v);if h.t>1e8{break}
- if h.e>0.{l=add(l,scale(th,h.e*if b==0{1.}else{power(prev,light_pdf(h.t,v[1]))}));break}
- let c=if white{[0.75;3]}else{ap1(h.c)};
+ if h.e>0.{l=add(l,scale(th,h.e*if b==0||delta_path{1.}else{power(prev,light_pdf(h.t,v[1]))}));break}
+ let mut c=if white{[0.75;3]}else{ap1(h.c)};
+ let coated=h.m==4&&!white;
+ let f=if coated{plasma_render_core::optics::fresnel(dot(h.n,v).abs(),1.,1.5)}else{0.};
  o=add(add(o,scale(v,h.t)),scale(h.n,0.002));
  let lp=[(r.next_f32()-0.5)*0.7,2.,(r.next_f32()-0.5)*0.7];
  let d=add(lp,scale(o,-1.));let dist=dot(d,d).sqrt();let dir=scale(d,1./dist);let nl=dot(h.n,dir);
  if nl>0.&&dir[1]>0.&&hit(o,dir).t>=dist-0.003{
- let pdf=light_pdf(dist,dir[1]);l=add(l,scale(mul(th,c),12.*nl/(pi*pdf)*power(pdf,nl/pi)));
+ let pdf=light_pdf(dist,dir[1]);let exit=if coated{1.-plasma_render_core::optics::fresnel(nl,1.,1.5)}else{1.};l=add(l,scale(mul(th,c),12.*nl*(1.-f)*exit/(pi*pdf)*power(pdf,(1.-f)*nl/pi)));
  }
+ if coated&&r.next_f32()<f{v=add(v,scale(h.n,-2.*dot(v,h.n)));delta_path=true;continue}
  let rad=r.next_f32().sqrt();let phi=2.*pi*r.next_f32();
  let t=normalize(cross(h.n,if h.n[1].abs()>0.9{[1.,0.,0.]}else{[0.,1.,0.]}));
  v=normalize(add(add(scale(t,rad*phi.cos()),scale(cross(h.n,t),rad*phi.sin())),scale(h.n,(1.-rad*rad).sqrt())));
- prev=dot(h.n,v).max(0.)/pi;th=mul(th,c);
+ let nl=dot(h.n,v).max(0.);if coated{c=scale(c,1.-plasma_render_core::optics::fresnel(nl,1.,1.5));}prev=(1.-f)*nl/pi;delta_path=false;th=mul(th,c);
  }l
 }
 fn main()->std::io::Result<()>{
