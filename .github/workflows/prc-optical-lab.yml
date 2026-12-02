@@ -29,6 +29,12 @@ jobs:
           assert np.isfinite(a).all() and np.isfinite(b).all()
           w=np.array([.2722287,.6740818,.0536895])
           result={'closed_mean':float((a@w).mean()),'open_mean':float((b@w).mean()),'hdr_rmse':float(np.sqrt(np.mean((a-b)**2)))}
+          regions={'left_wall':(30,160,120,350),'right_wall':(365,160,440,300),'floor':(230,440,400,490)}
+          la,lb=(a@w).reshape(512,512),(b@w).reshape(512,512)
+          result['stationary_image_regions']={}
+          for name,(x,y,X,Y) in regions.items():
+              c,d=float(la[y:Y,x:X].mean()),float(lb[y:Y,x:X].mean())
+              result['stationary_image_regions'][name]={'closed':c,'open':d,'ratio':d/c if c>0 else None,'pixel_bounds':[x,y,X,Y]}
           open('evidence/comparison.json','w').write(json.dumps(result,indent=2))
           PY
       - uses: actions/upload-artifact@v4
