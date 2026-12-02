@@ -20,7 +20,9 @@ impl Node{
  let n=order.len();let mut prefix=vec![Bounds::of(&ts[order[0]]);n];let mut suffix=vec![Bounds::of(&ts[order[n-1]]);n];
  for i in 1..n{prefix[i]=prefix[i-1].union(Bounds::of(&ts[order[i]]));}
  for i in (0..n-1).rev(){suffix[i]=suffix[i+1].union(Bounds::of(&ts[order[i]]));}
- for i in 1..n{let cost=prefix[i-1].area()*i as f32+suffix[i].area()*(n-i) as f32;if cost<best.0{best=(cost,order.clone(),i);}}
+ let mut axis_cost=best.0;let mut axis_split=None;
+ for i in 1..n{let cost=prefix[i-1].area()*i as f32+suffix[i].area()*(n-i) as f32;if cost<axis_cost{axis_cost=cost;axis_split=Some(i);}}
+ if let Some(i)=axis_split{best=(axis_cost,order,i);}
  }
  ids=best.1;let right=ids.split_off(best.2);
  Self::Branch(b,Box::new(Self::build(ts,ids)),Box::new(Self::build(ts,right)))
