@@ -119,6 +119,13 @@ impl FlatTraversal{
  if n.count>0{return n.ids[..n.count].iter().any(|&j|ts[j].intersect(o,d,min,max).is_some())}
  self.blocked(n.left,ts,o,d,min,max)||self.blocked(n.right,ts,o,d,min,max)
  }
+ fn query(&self,i:usize,o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
+ let n=&self.nodes[i];let limit=best.as_ref().map_or(max,|(_,h)|h.t);if !n.bounds.hit(o,d,min,limit){return}
+ if n.count>0{for &j in &n.ids[..n.count]{if let Some(h)=self.triangles[j].intersect(o,d,min,best.as_ref().map_or(max,|(_,h)|h.t)){if best.as_ref().map_or(true,|(k,v)|h.t<v.t||(h.t==v.t&&j<*k)){*best=Some((j,h));}}}return}
+ let a=self.nodes[n.left].bounds.entry(o,d,min,limit);let b=self.nodes[n.right].bounds.entry(o,d,min,limit);
+ match(a,b){(Some(x),Some(y))=>{let (first,second,entry)=if x<=y{(n.left,n.right,y)}else{(n.right,n.left,x)};self.query(first,o,d,min,max,best);if entry<=best.as_ref().map_or(max,|(_,h)|h.t){self.query(second,o,d,min,max,best)}},(Some(_),None)=>self.query(n.left,o,d,min,max,best),(None,Some(_))=>self.query(n.right,o,d,min,max,best),_=>{}}
+ }
+ pub fn intersect(&self,o:V,d:V,min:f32,max:f32)->Option<TriangleHit>{let mut best=None;if !self.nodes.is_empty(){self.query(0,o,d,min,max,&mut best)}best.map(|(_,h)|h)}
  pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{!self.nodes.is_empty()&&self.blocked(0,&self.triangles,o,d,min,max)}
 }
 
@@ -250,7 +257,7 @@ impl Bvh{
  #[test]fn flat_snapshot_parity(){
  let ts:Vec<_>=(0..1025).map(|i|Triangle{vertices:[[i as f32*2.,0.,0.],[i as f32*2.+1.,0.,0.],[i as f32*2.,1.,0.]],material:0,object:i}).collect();
  let mut b=Bvh::with_binned(ts,true).unwrap();let f=b.flat_snapshot();
- for i in 0..2050{let o=[i as f32+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(f.occluded(o,d,0.001,10.),b.occluded(o,d,0.001,10.));}
+ for i in 0..2050{let o=[i as f32+0.2,0.2,4.];let d=[0.,0.,-1.];assert_eq!(f.occluded(o,d,0.001,10.),b.occluded(o,d,0.001,10.));assert_eq!(f.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)),b.intersect(o,d,0.001,10.).map(|h|(h.t,h.object)));}
  b.translate_object(0,[0.,0.,2.]).unwrap();assert!(!f.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));assert!(b.occluded([0.2,0.2,4.],[0.,0.,-1.],0.001,3.));
  }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}

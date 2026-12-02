@@ -98,6 +98,10 @@ jobs:
             test -x "$bin"
             /usr/bin/time -v "$bin" --ignored --nocapture 2>&1 | tee "evidence/persistent/$variant.log"
           done
+      - name: Flat traversal comparison
+        run: |
+          set -o pipefail
+          cargo test --manifest-path render-core/rust-core/Cargo.toml --release --test flat_performance -- --ignored --nocapture 2>&1 | tee evidence/flat-performance.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
