@@ -1,0 +1,26 @@
+name: PRC architecture acquisition
+on:
+  push:
+    branches: [render-core/architecture-lab]
+  workflow_dispatch:
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire pinned Sponza mesh
+        run: |
+          mkdir -p evidence
+          git init /tmp/sponza
+          git -C /tmp/sponza remote add origin https://github.com/jimmiebergmann/Sponza.git
+          git -C /tmp/sponza fetch --depth=1 origin 222338979d32f4f4818466291bdbc29f192b86ba
+          git -C /tmp/sponza show FETCH_HEAD:sponza.obj > /tmp/sponza.obj
+          git -C /tmp/sponza rev-parse FETCH_HEAD > evidence/source-revision.txt
+          python render-core/architecture-lab/inspect_obj.py /tmp/sponza.obj --output evidence/mesh-audit.json
+          cp render-core/architecture-lab/sponza.json evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: architecture-audit
+          path: evidence/

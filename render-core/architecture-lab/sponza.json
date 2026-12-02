@@ -1,0 +1,11 @@
+{
+  "id": "RL12-SPONZA",
+  "license": "CC-BY-3.0",
+  "attribution": "© 2010 Frank Meinl, Crytek; inspired by Marko Dabrovic; OBJ archive Morgan McGuire",
+  "catalog": "https://casual-effects.com/data/",
+  "mirror": "https://github.com/jimmiebergmann/Sponza",
+  "revision": "222338979d32f4f4818466291bdbc29f192b86ba",
+  "expectedArchiveTriangles": 262267,
+  "status": "acquisition-pending",
+  "role": "renderer stress test, not measured photographic ground truth"
+}
