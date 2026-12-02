@@ -1,0 +1,4 @@
+# Hybrid GI research roadmap
+Independent implementation from public literature, no Unreal source copied. Preserve reference path tracer and authoritative world model. Derived caches keyed by immutable geometry, material and lighting revisions. HGI01 semantic surface coverage; HGI02 world-space radiance probes with visibility; HGI03 temporal reuse and invalidation; HGI04 screen probe gather; HGI05 screen traces with triangle fallback; HGI06 optional distance fields; HGI07 dedicated reflections; HGI08 mobile budgets and edit/undo benchmarks. Validate against converged path tracing, thin walls, glazing, camera motion, lighting edits and Ledger branches. No production admission without measured quality and latency.
+Sources: https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine
+https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine
