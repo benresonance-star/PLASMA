@@ -31,3 +31,6 @@ mod tests {
 #[no_mangle] pub extern "C" fn prc_white_material(m:u32,e:f32,p:u32)->u32 {white_override([0.2;3],m,e,p).1}
 
 pub mod scene;
+
+pub mod triangle;
+pub mod bvh;
