@@ -12,6 +12,11 @@ impl Bounds{
 }
 enum Node{Leaf(Bounds,Vec<usize>),Branch(Bounds,Box<Node>,Box<Node>)}
 impl Node{
+ fn refit(&mut self,ts:&[Triangle])->Bounds{
+ match self{
+ Self::Leaf(b,ids)=>{*b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();*b},
+ Self::Branch(b,l,r)=>{*b=l.refit(ts).union(r.refit(ts));*b}
+ }}
  fn bounds(&self)->Bounds{match self{Self::Leaf(b,_)|Self::Branch(b,_,_)=>*b}}
 
  fn build(bounds:&[Bounds],centers:&[V],mut ids:Vec<usize>,binned:bool)->Self{
@@ -75,11 +80,29 @@ impl Bvh{
  if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
  let root=if triangles.is_empty(){None}else{{let bounds:Vec<_>=triangles.iter().map(Bounds::of).collect();let centers:Vec<V>=triangles.iter().map(|t|std::array::from_fn(|axis|t.vertices.iter().map(|v|v[axis]).sum::<f32>())).collect();Some(Node::build(&bounds,&centers,(0..triangles.len()).collect(),binned))}};Ok(Self{triangles,root})
  }
+ /// Refit unchanged triangle topology; caller must preserve triangle index identity.
+ pub fn refit(&mut self,triangles:Vec<Triangle>)->Result<(),&'static str>{
+ if triangles.len()!=self.triangles.len(){return Err("triangle count changed")}
+ if triangles.iter().any(|t|t.vertices.iter().flatten().any(|v|!v.is_finite())){return Err("nonfinite geometry")}
+ if triangles.iter().zip(&self.triangles).any(|(a,b)|a.object!=b.object){return Err("object identity changed")}
+ if let Some(root)=&mut self.root{root.refit(&triangles);}
+ self.triangles=triangles;Ok(())
+ }
  pub fn occluded(&self,o:V,d:V,min:f32,max:f32)->bool{self.root.as_ref().is_some_and(|r|r.blocked(&self.triangles,o,d,min,max))}
  pub fn intersect(&self,o:V,d:V,min:f32,max:f32)->Option<TriangleHit>{let mut best=None;if let Some(root)=&self.root{root.query(&self.triangles,o,d,min,max,&mut best)}best.map(|(_,h)|h)}
 }
 #[cfg(test)]mod tests{
  use super::*;use crate::Rng;
  #[test]fn parity(){let mut r=Rng(42);let ts:Vec<_>=(0..256).map(|i|{let x=r.next_f32()*4.;let y=r.next_f32()*4.;let z=r.next_f32()*4.;Triangle{vertices:[[x,y,z],[x+0.3,y,z],[x,y+0.3,z]],material:0,object:i}}).collect();let b=Bvh::with_binned(ts.clone(),false).unwrap();let fast=Bvh::with_binned(ts.clone(),true).unwrap();for _ in 0..4096{let o=[r.next_f32()*4.,r.next_f32()*4.,5.];let d=[0.,0.,-1.];let brute=ts.iter().filter_map(|t|t.intersect(o,d,0.001,100.)).min_by(|a,b|a.t.total_cmp(&b.t).then(a.object.cmp(&b.object)));let h=b.intersect(o,d,0.001,100.);assert_eq!(fast.occluded(o,d,0.001,100.),brute.is_some());assert_eq!(fast.intersect(o,d,0.001,100.).map(|h|(h.t,h.object)),brute.as_ref().map(|h|(h.t,h.object)));assert_eq!(b.occluded(o,d,0.001,100.),brute.is_some());assert_eq!(h.map(|h|(h.t,h.object)),brute.map(|h|(h.t,h.object)));}}
+ #[test]fn refit_moved_triangle(){
+ let t=Triangle{vertices:[[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],material:0,object:1};
+ let mut b=Bvh::with_binned(vec![t.clone()],true).unwrap();
+ let mut moved=t.clone();for v in &mut moved.vertices{v[0]+=5.;}
+ b.refit(vec![moved]).unwrap();
+ assert!(!b.occluded([0.2,0.2,1.],[0.,0.,-1.],0.001,10.));
+ assert!(b.occluded([5.2,0.2,1.],[0.,0.,-1.],0.001,10.));
+ assert!(b.refit(vec![]).is_err());
+ assert!(b.occluded([5.2,0.2,1.],[0.,0.,-1.],0.001,10.));
+ }
  #[test]fn empty(){assert!(Bvh::new(vec![]).unwrap().intersect([0.;3],[0.,0.,1.],0.001,100.).is_none());}
 }
