@@ -4,6 +4,7 @@ struct Bounds{lo:V,hi:V}
 impl Bounds{
  fn of(t:&Triangle)->Self{let(lo,hi)=t.bounds();Self{lo,hi}}
  fn union(self,b:Self)->Self{Self{lo:std::array::from_fn(|i|self.lo[i].min(b.lo[i])),hi:std::array::from_fn(|i|self.hi[i].max(b.hi[i]))}}
+ fn area(self)->f32{let d:V=std::array::from_fn(|i|(self.hi[i]-self.lo[i]).max(0.));2.*(d[0]*d[1]+d[1]*d[2]+d[2]*d[0])}
  fn hit(self,o:V,d:V,mut near:f32,mut far:f32)->bool{
  for i in 0..3{if d[i]==0.{if o[i]<self.lo[i]||o[i]>self.hi[i]{return false}}else{let a=(self.lo[i]-o[i])/d[i];let b=(self.hi[i]-o[i])/d[i];near=near.max(a.min(b));far=far.min(a.max(b));if far<near{return false}}}true
  }
@@ -13,9 +14,15 @@ impl Node{
  fn build(ts:&[Triangle],mut ids:Vec<usize>)->Self{
  let b=ids.iter().map(|&i|Bounds::of(&ts[i])).reduce(Bounds::union).unwrap();
  if ids.len()<=4{return Self::Leaf(b,ids)}
- let axis=(0..3).max_by(|&a,&c|(b.hi[a]-b.lo[a]).total_cmp(&(b.hi[c]-b.lo[c]))).unwrap();
- ids.sort_by(|&a,&c|{let center=|i:usize|ts[i].vertices.iter().map(|v|v[axis]).sum::<f32>();center(a).total_cmp(&center(c)).then(a.cmp(&c))});
- let right=ids.split_off(ids.len()/2);
+ let mut best=(f32::INFINITY,ids.clone(),ids.len()/2);
+ for axis in 0..3{
+ let mut order=ids.clone();order.sort_by(|&a,&c|{let center=|i:usize|ts[i].vertices.iter().map(|v|v[axis]).sum::<f32>();center(a).total_cmp(&center(c)).then(a.cmp(&c))});
+ let n=order.len();let mut prefix=vec![Bounds::of(&ts[order[0]]);n];let mut suffix=vec![Bounds::of(&ts[order[n-1]]);n];
+ for i in 1..n{prefix[i]=prefix[i-1].union(Bounds::of(&ts[order[i]]));}
+ for i in (0..n-1).rev(){suffix[i]=suffix[i+1].union(Bounds::of(&ts[order[i]]));}
+ for i in 1..n{let cost=prefix[i-1].area()*i as f32+suffix[i].area()*(n-i) as f32;if cost<best.0{best=(cost,order.clone(),i);}}
+ }
+ ids=best.1;let right=ids.split_off(best.2);
  Self::Branch(b,Box::new(Self::build(ts,ids)),Box::new(Self::build(ts,right)))
  }
  fn query(&self,ts:&[Triangle],o:V,d:V,min:f32,max:f32,best:&mut Option<(usize,TriangleHit)>){
