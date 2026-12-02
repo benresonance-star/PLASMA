@@ -70,3 +70,5 @@ pub mod ledger_consumer;
 pub mod viewport_controller;
 
 pub mod viewport_camera;
+
+pub mod viewport_display;
