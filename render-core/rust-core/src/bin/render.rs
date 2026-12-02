@@ -29,7 +29,9 @@ fn main()->std::io::Result<()>{
  let use_mesh=std::env::args().any(|a|a=="--mesh");
  let hit=|o,v|if use_mesh{mesh.hit(o,v)}else{cornell(o,v)};
  let workers=std::env::var("PRC_THREADS").ok().and_then(|s|s.parse::<usize>().ok()).filter(|&n|n>0).unwrap_or_else(||std::thread::available_parallelism().map_or(1,|n|n.get())).min(n);
- for white in [false,true]{
+ let progressive=std::env::args().any(|a|a=="--progressive");
+ let passes=if progressive{let mut p=vec![4,16,64];p.retain(|&x|x<spp);p.push(spp);p}else{vec![spp]};
+ for spp in passes{for white in [false,true]{
  let start=std::time::Instant::now();
  let mut pixels=vec![0u8;n*n*3];
  let rows=(n+workers-1)/workers;
@@ -49,6 +51,7 @@ fn main()->std::io::Result<()>{
  });}});
  let mut f=File::create(if white{"white.ppm"}else{"material.ppm"})?;
  write!(f,"P6\n{} {}\n255\n",n,n)?;f.write_all(&pixels)?;
- eprintln!("white={} workers={} seconds={:.3}",white,workers,start.elapsed().as_secs_f64());
- }Ok(())
+ if progressive{std::fs::copy(if white{"white.ppm"}else{"material.ppm"},format!("{}-{}spp.ppm",if white{"white"}else{"material"},spp))?;}
+ eprintln!("white={} spp={} workers={} seconds={:.3}",white,spp,workers,start.elapsed().as_secs_f64());
+ }}Ok(())
 }
