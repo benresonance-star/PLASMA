@@ -30,7 +30,7 @@ impl MeshScene{
  pub fn laboratory()->Self{
  let mut t=Vec::new();
  face(&mut t,[-1.,0.,-1.],[1.,0.,1.],1,true,0,0);
- face(&mut t,[-1.,2.,-1.],[1.,2.,1.],1,false,3,1);
+ face(&mut t,[-0.35,2.,-0.35],[0.35,2.,0.35],1,false,3,1);
  face(&mut t,[-1.,0.,-1.],[1.,2.,-1.],2,true,0,2);
  for (i,mesh) in [crate::specimens::ribbon(0,10),crate::specimens::wedge(0,11),crate::specimens::leaf(0,12),crate::specimens::recessed(0,13)].into_iter().enumerate(){
  for mut tri in mesh{for p in &mut tri.vertices{p[0]=p[0]*0.36+if i%2==0{-0.5}else{0.35};p[1]=p[1]*0.36+0.4;p[2]=p[2]*0.36+if i<2{0.4}else{-0.5};}t.push(tri);}
