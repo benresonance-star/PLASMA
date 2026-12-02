@@ -1,0 +1,36 @@
+name: PRC Rust qualification
+on:
+  push:
+    branches: [render-core/develop]
+    paths:
+      - 'render-core/rust-core/**'
+      - '.github/workflows/prc-rust.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable wasm32-unknown-unknown
+          rustc +stable --version
+      - name: Native tests
+        working-directory: render-core/rust-core
+        run: cargo +stable test
+      - name: Build WASM
+        working-directory: render-core/rust-core
+        run: cargo +stable build --release --target wasm32-unknown-unknown
+      - name: WASM smoke test
+        working-directory: render-core/rust-core
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const {instance}=await WebAssembly.instantiate(fs.readFileSync("target/wasm32-unknown-unknown/release/plasma_render_core.wasm"),{}); const e=instance.exports; assert.equal(e.prc_abi_version(),1); assert.ok(Math.abs(e.prc_mis(2,3)-4/13)<1e-6); assert.equal(e.prc_white_material(3,0,2),3); console.log("WASM smoke test passed");'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-wasm
+          path: render-core/rust-core/target/wasm32-unknown-unknown/release/plasma_render_core.wasm
+          if-no-files-found: error
