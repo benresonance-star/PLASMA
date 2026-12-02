@@ -39,3 +39,14 @@ jobs:
           name: prc-wasm
           path: render-core/rust-core/target/wasm32-unknown-unknown/release/plasma_render_core.wasm
           if-no-files-found: error
+      - name: Render Cornell evidence
+        working-directory: render-core/rust-core
+        run: |
+          cargo +stable run --release --bin render
+          python -m pip install Pillow
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save(n+".png") for n in ("material","white")]'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-cornell-images
+          path: render-core/rust-core/*.png
+          if-no-files-found: error
