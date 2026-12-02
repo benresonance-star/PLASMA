@@ -1,0 +1,79 @@
+name: PRC Rust qualification
+on:
+  push:
+    branches: [render-core/develop]
+    paths:
+      - 'render-core/rust-core/**'
+      - '.github/workflows/prc-rust.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'render-core/rust-core/**'
+      - '.github/workflows/prc-rust.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable wasm32-unknown-unknown
+          rustc +stable --version
+      - name: Native tests
+        working-directory: render-core/rust-core
+        run: cargo +stable test
+      - name: Build WASM
+        working-directory: render-core/rust-core
+        run: cargo +stable build --release --target wasm32-unknown-unknown
+      - name: WASM smoke test
+        working-directory: render-core/rust-core
+        run: |
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const {instance}=await WebAssembly.instantiate(fs.readFileSync("target/wasm32-unknown-unknown/release/plasma_render_core.wasm"),{}); const e=instance.exports; assert.equal(e.prc_abi_version(),1); assert.ok(Math.abs(e.prc_mis(2,3)-4/13)<1e-6); assert.equal(e.prc_white_material(3,0,2),3); console.log("WASM smoke test passed");'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-wasm
+          path: render-core/rust-core/target/wasm32-unknown-unknown/release/plasma_render_core.wasm
+          if-no-files-found: error
+      - name: Render Cornell evidence
+        working-directory: render-core/rust-core
+        run: |
+          cargo +stable run --release --bin render
+          python -m pip install Pillow
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save(n+".png") for n in ("material","white")]'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-cornell-images
+          path: render-core/rust-core/*.png
+          if-no-files-found: error
+      - name: Render mesh parity evidence
+        working-directory: render-core/rust-core
+        run: |
+          mv material.png analytic-material.png
+          mv white.png analytic-white.png
+          time cargo +stable run --release --bin render -- --mesh
+          python -c 'from PIL import Image; [Image.open(n+".ppm").save("mesh-"+n+".png") for n in ("material","white")]'
+          python - <<'PY'
+          from PIL import Image, ImageChops, ImageStat
+          import json
+          report={}
+          for n in ("material","white"):
+              a=Image.open("analytic-"+n+".png").convert("RGB")
+              b=Image.open("mesh-"+n+".png").convert("RGB")
+              d=ImageChops.difference(a,b)
+              report[n]={"rmse_8bit":ImageStat.Stat(d).rms,"size":a.size}
+              d.point(lambda x:min(255,x*8)).save("difference-"+n+".png")
+          print(json.dumps(report))
+          with open("mesh-parity.json","w") as f: json.dump(report,f,indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prc-mesh-parity
+          path: |
+            render-core/rust-core/*.png
+            render-core/rust-core/mesh-parity.json
+          if-no-files-found: error
