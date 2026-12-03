@@ -23,6 +23,7 @@ impl LearningCache{
  if self.spatial.lookup(revision,p)?.count<min_observations{return None}
  Some(self.directions.get(&self.spatial.key(p).ok()?)?.freeze())
  }
+ pub fn diagnostics(&self)->String{let mut out=String::from("x,y,z,count,red,green,blue,pdf_x,pdf_neg_x,pdf_y,pdf_neg_y,pdf_z,pdf_neg_z\n");for (k,o) in &self.spatial.cells{if let Some(m)=o.mean(){let d=self.directions.get(k).unwrap().freeze();use std::fmt::Write;let _=writeln!(out,"{},{},{},{},{},{},{},{},{},{},{},{},{}",k[0],k[1],k[2],o.count,m[0],m[1],m[2],d.pdf([1.,0.,0.]),d.pdf([-1.,0.,0.]),d.pdf([0.,1.,0.]),d.pdf([0.,-1.,0.]),d.pdf([0.,0.,1.]),d.pdf([0.,0.,-1.]));}}out}
  pub fn reset(&mut self,revision:u64){self.spatial.reset(revision);self.directions.clear();}
 }
 #[cfg(test)]mod learning_tests{use super::*;#[test]fn observation_and_revision(){let mut c=LearningCache::new(7,1.,1).unwrap();assert!(c.observe(7,[0.;3],[0.;3],[1.;3]).is_err());assert!(c.distribution(7,[0.;3],1).is_none());c.observe(7,[0.;3],[1.,0.,0.],[2.;3]).unwrap();assert!(c.distribution(7,[0.;3],2).is_none());let d=c.distribution(7,[0.;3],1).unwrap();assert!(d.pdf([1.,0.,0.])>d.pdf([-1.,0.,0.]));assert!(c.observe(7,[2.,0.,0.],[1.,0.,0.],[1.;3]).is_err());c.reset(8);assert!(c.distribution(7,[0.;3],1).is_none());}}

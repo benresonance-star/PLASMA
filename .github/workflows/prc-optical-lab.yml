@@ -84,6 +84,14 @@ jobs:
           cd evidence/reference
           PRC_VIEWPORT_REFERENCE=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> reference.log
           python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Passive learning parity and diagnostics
+        run: |
+          mkdir -p evidence/learning
+          cd evidence/learning
+          PRC_VIEWPORT_LEARN=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          for f in ../viewport/*-raw.hdrbin; do cmp "$f" "$(basename "$f")"; done
+          python -c "import csv; from pathlib import Path; [(_ for _ in ()).throw(ValueError(str(p))) if not list(csv.DictReader(p.open())) else None for p in Path('.').glob('learning-*.csv')]; assert len(list(Path('.').glob('learning-*.csv')))==3"
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
       - name: Independent seed reference
         run: |
           mkdir -p evidence/reference-independent
