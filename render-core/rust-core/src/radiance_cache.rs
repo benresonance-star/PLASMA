@@ -3,6 +3,29 @@ use crate::scene::V;
 use std::collections::BTreeMap;
 #[derive(Clone,Copy,Debug,Default)]pub struct Observation{pub count:u64,pub sum:[f64;3]}
 impl Observation{pub fn mean(&self)->Option<[f64;3]>{if self.count==0{None}else{Some(self.sum.map(|x|x/self.count as f64))}}}
+use crate::directional_radiance::{Directional,Distribution};
+pub struct LearningCache{spatial:RadianceCache,directions:BTreeMap<[i32;3],Directional>}
+impl LearningCache{
+ pub fn new(revision:u64,cell:f32,capacity:usize)->Result<Self,&'static str>{Ok(Self{spatial:RadianceCache::new(revision,cell,capacity)?,directions:BTreeMap::new()})}
+ /// Record an incoming radiance estimate, not a throughput-weighted pixel contribution.
+ pub fn observe(&mut self,revision:u64,p:V,d:V,r:V)->Result<(),&'static str>{
+ if revision!=self.spatial.revision{return Err("stale observation")}
+ if r.iter().any(|x|!x.is_finite()||*x<0.){return Err("invalid radiance")}
+ let k=self.spatial.key(p)?;
+ if !self.directions.contains_key(&k)&&self.directions.len()>=self.spatial.capacity{return Err("cache full")}
+ let mut h=self.directions.get(&k).cloned().unwrap_or_default();
+ let value=0.2722287*r[0] as f64+0.6740818*r[1] as f64+0.0536895*r[2] as f64;
+ h.observe(d,value)?;
+ self.spatial.observe(revision,p,r)?;
+ self.directions.insert(k,h);Ok(())
+ }
+ pub fn distribution(&self,revision:u64,p:V,min_observations:u64)->Option<Distribution>{
+ if self.spatial.lookup(revision,p)?.count<min_observations{return None}
+ Some(self.directions.get(&self.spatial.key(p).ok()?)?.freeze())
+ }
+ pub fn reset(&mut self,revision:u64){self.spatial.reset(revision);self.directions.clear();}
+}
+#[cfg(test)]mod learning_tests{use super::*;#[test]fn observation_and_revision(){let mut c=LearningCache::new(7,1.,1).unwrap();assert!(c.observe(7,[0.;3],[0.;3],[1.;3]).is_err());assert!(c.distribution(7,[0.;3],1).is_none());c.observe(7,[0.;3],[1.,0.,0.],[2.;3]).unwrap();assert!(c.distribution(7,[0.;3],2).is_none());let d=c.distribution(7,[0.;3],1).unwrap();assert!(d.pdf([1.,0.,0.])>d.pdf([-1.,0.,0.]));assert!(c.observe(7,[2.,0.,0.],[1.,0.,0.],[1.;3]).is_err());c.reset(8);assert!(c.distribution(7,[0.;3],1).is_none());}}
 pub struct RadianceCache{revision:u64,cell:f32,capacity:usize,cells:BTreeMap<[i32;3],Observation>}
 impl RadianceCache{
  pub fn new(revision:u64,cell:f32,capacity:usize)->Result<Self,&'static str>{if !cell.is_finite()||cell<=0.||capacity==0||capacity>1_000_000{return Err("invalid cache configuration")}Ok(Self{revision,cell,capacity,cells:BTreeMap::new()})}
