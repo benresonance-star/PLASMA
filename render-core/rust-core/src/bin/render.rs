@@ -36,9 +36,9 @@ fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,
 use plasma_render_core::portal::{Portal,PortalSet};
 fn sky_pdf(o:V,d:V,portal:Option<&PortalSet>)->f32{let u=if d[1]>0.{0.5/std::f32::consts::PI}else{0.};portal.map_or(u,|p|0.5*u+0.5*p.pdf(o,d))}
 fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool,portal:Option<&PortalSet>,guide:Option<&PortalSet>,adaptive_guide:bool)->V{
- trace_observed(hit,blocked,o,v,r,white,light,rough,vndf,sky,sky_mis,portal,guide,adaptive_guide,None)
+ trace_observed(hit,blocked,o,v,r,white,light,rough,vndf,sky,sky_mis,portal,guide,adaptive_guide,None,None)
 }
-fn trace_observed(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool,portal:Option<&PortalSet>,guide:Option<&PortalSet>,adaptive_guide:bool,mut observer:Option<&mut dyn FnMut(V,V,V)>)->V{
+fn trace_observed(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool,portal:Option<&PortalSet>,guide:Option<&PortalSet>,adaptive_guide:bool,mut observer:Option<&mut dyn FnMut(V,V,V)>,learned:Option<(&plasma_render_core::radiance_cache::FrozenGuidance,u64)>)->V{
  let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let pi=std::f32::consts::PI;
  let mut observations=[([0.;3],[0.;3],[0.;3],[0.;3]);8];let mut count=0;
  for b in 0..8{
@@ -47,20 +47,20 @@ fn trace_observed(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V
  let c=if white{[0.75;3]}else{ap1(h.c)};let coated=h.m==4&&!white;
  let wo=scale(v,-1.);let n=h.n;let ng=h.ng;
  o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
- let gw=guide.map_or(0.,|g|if adaptive_guide{g.guidance_weight(o,n)}else{0.25});
+ let local=learned.and_then(|(g,rev)|g.lookup(rev,o));let guide=if sky&&local.is_none(){guide}else{None};let gw=guide.map_or(0.,|g|if adaptive_guide{g.guidance_weight(o,n)}else{0.25});let lw=if local.is_some(){0.25}else{0.};let mixture=|p:f32,d:V|if let Some(q)=local{(1.-lw)*p+lw*q.pdf(d) as f32}else{guide.map_or(p,|g|(1.-gw)*p+gw*g.pdf(o,d))};
  if sky&&sky_mis{
  let dir=if let Some(p)=portal.filter(|_|r.next_f32()<0.5){p.sample(o,r.next_f32(),r.next_f32(),r.next_f32())}else{let y=r.next_f32();let phi=2.*pi*r.next_f32();let rad=(1.-y*y).sqrt();[rad*phi.cos(),y,rad*phi.sin()]};let nl=dot(n,dir);let pdf=sky_pdf(o,dir,portal);
  if dir[1]>0.&&pdf>0.&&nl>0.&&dot(ng,dir)>0.&&!blocked(o,dir,1e8){
- let(f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);let p=guide.map_or(p,|g|(1.-gw)*p+gw*g.pdf(o,dir));
+ let(f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);let p=mixture(p,dir);
  l=add(l,scale(mul(th,f),nl/pdf*if b==7{1.}else{power(pdf,p)}));
  }}
  if !sky{let lp=[light[0]+(2.*r.next_f32()-1.)*light[3],light[1],light[2]+(2.*r.next_f32()-1.)*light[4]];
  let d=add(lp,scale(o,-1.));let dist=dot(d,d).sqrt();let dir=scale(d,1./dist);let nl=dot(n,dir);
  if nl>0.&&dot(h.ng,dir)>0.&&dir[1]>0.&&!blocked(o,dir,dist-0.003){
  let pdf=light_pdf(dist,dir[1],light);let (f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);
- l=add(l,scale(mul(th,f),12.*nl/pdf*power(pdf,p)));
+ l=add(l,scale(mul(th,f),12.*nl/pdf*power(pdf,mixture(p,dir))));
  }}
- if let Some(g)=guide.filter(|_|r.next_f32()<gw){v=g.sample(o,r.next_f32(),r.next_f32(),r.next_f32());}else{
+ if let Some(q)=local.filter(|_|r.next_f32()<lw){v=q.sample(r.next_f32() as f64,r.next_f32(),r.next_f32()).unwrap();}else if let Some(g)=guide.filter(|_|r.next_f32()<gw){v=g.sample(o,r.next_f32(),r.next_f32(),r.next_f32());}else{
  let t=normalize(cross(n,if n[1].abs()>0.9{[1.,0.,0.]}else{[0.,1.,0.]}));
  let phi=2.*pi*r.next_f32();let u=r.next_f32();
  let spec=coated&&r.next_f32()<0.5;
@@ -70,7 +70,7 @@ fn trace_observed(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V
  if spec&&dot(wo,h)<=0.{break}
  v=if spec{normalize(add(scale(h,2.*dot(wo,h)),scale(wo,-1.)))}else{h};}
  let nl=dot(n,v);if nl<=0.||dot(ng,v)<=0.{break}
- let(f,p)=coat_eval(n,wo,v,c,rough,coated,vndf);let p=guide.map_or(p,|g|(1.-gw)*p+gw*g.pdf(o,v));if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
+ let(f,p)=coat_eval(n,wo,v,c,rough,coated,vndf);let p=mixture(p,v);if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
  if observer.is_some(){observations[count]=(o,v,th,l);count+=1;}
  }if let Some(obs)=observer.as_mut(){for &(p,d,t,base) in &observations[..count]{if t.iter().all(|x|*x>1e-8){let incoming=std::array::from_fn(|i|((l[i]-base[i])/t[i]).max(0.));if incoming.iter().all(|x|x.is_finite()){obs(p,d,incoming);}}}}l
 }
@@ -95,7 +95,7 @@ fn viewport_demo()->std::io::Result<()>{
  let guide_camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
  let portal=if std::env::var_os("PRC_VIEWPORT_PORTAL").is_some(){Some(PortalSet::new(vec![Portal::new([-4.,0.,-3.],[0.,3.,0.],[0.,0.,6.]).unwrap()]).unwrap())}else{None};let guide=if std::env::var_os("PRC_VIEWPORT_GUIDE").is_some(){Some(PortalSet::new(vec![Portal::new([0.,0.,-0.8],[0.,2.2,0.],[0.,0.,1.6]).unwrap()]).unwrap())}else{None};let seed_offset=std::env::var("PRC_VIEWPORT_SEED").ok().and_then(|s|s.parse::<u32>().ok()).unwrap_or(0);let adaptive_guide=std::env::var_os("PRC_VIEWPORT_ADAPTIVE_GUIDE").is_some();let learning=std::env::var_os("PRC_VIEWPORT_LEARN").is_some();let cache=std::sync::Arc::new(std::sync::Mutex::new((0u64,plasma_render_core::radiance_cache::LearningCache::new(0,0.5,4096).unwrap())));let diagnostic_cache=cache.clone();let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
  let hit=|o,d|match scene.bvh().intersect(o,d,0.001,1e9){Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};let c=match h.material{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]};Hit{t:h.t,n,ng:n,c,e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
- let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17).wrapping_add(seed_offset));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();if learning&&i%64==0{let mut records=Vec::new();let result=trace_observed(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal.as_ref(),guide.as_ref(),adaptive_guide,Some(&mut |p,d,l|records.push((p,d,l))));let rev=scene.revision().geometry;let mut c=cache.lock().unwrap();if rev>c.0{c.0=rev;c.1.reset(rev);}if rev==c.0{for (p,d,l) in records{let _=c.1.observe(rev,p,d,l);}}result}else{trace_portal(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal.as_ref(),guide.as_ref(),adaptive_guide)}
+ let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17).wrapping_add(seed_offset));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();if learning&&i%64==0{let mut records=Vec::new();let result=trace_observed(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal.as_ref(),guide.as_ref(),adaptive_guide,Some(&mut |p,d,l|records.push((p,d,l))),None);let rev=scene.revision().geometry;let mut c=cache.lock().unwrap();if rev>c.0{c.0=rev;c.1.reset(rev);}if rev==c.0{for (p,d,l) in records{let _=c.1.observe(rev,p,d,l);}}result}else{trace_portal(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal.as_ref(),guide.as_ref(),adaptive_guide)}
  });
  let mut c=Controller::new();c.configure(&mut s,1,w,h,1,sample).unwrap();let reference=std::env::var_os("PRC_VIEWPORT_REFERENCE").is_some();if reference{c.budget(1,1024,16).unwrap();}let mut rev=a;let mut baseline=None;
  for (k,name) in ["closed","open","undo"].iter().enumerate(){
