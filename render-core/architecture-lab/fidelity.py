@@ -33,6 +33,8 @@ for state in ('closed','open','undo'):
     for p in sorted((root/'portal').glob(f'viewport-{state}-*.hdrbin')):
         out[state]['portal_candidates'][p.name]=metrics(load(p),ref)
     assert len(out[state]['portal_candidates'])==6
+    out[state]['guided_candidates']={p.name:metrics(load(p),ref) for p in sorted((root/'guided').glob(f'viewport-{state}-*.hdrbin'))}
+    assert len(out[state]['guided_candidates'])==6
     a=out[state]['candidates'][f'viewport-{state}-17spp-raw.hdrbin']['relative_hdr_rmse']
     b=out[state]['portal_candidates'][f'viewport-{state}-17spp-raw.hdrbin']['relative_hdr_rmse']
     out[state]['portal_relative_error_reduction']=1-b/max(a,1e-12)
