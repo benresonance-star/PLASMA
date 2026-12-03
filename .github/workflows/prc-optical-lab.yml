@@ -72,6 +72,12 @@ jobs:
           cd evidence/guided
           PRC_VIEWPORT_GUIDE=1 PRC_VIEWPORT_PORTAL=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
           python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Position weighted guidance experiment
+        run: |
+          mkdir -p evidence/adaptive-guided
+          cd evidence/adaptive-guided
+          PRC_VIEWPORT_ADAPTIVE_GUIDE=1 PRC_VIEWPORT_GUIDE=1 PRC_VIEWPORT_PORTAL=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
       - name: Physical reference convergence
         run: |
           mkdir -p evidence/reference

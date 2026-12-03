@@ -32,10 +32,10 @@ fn coat_eval(n:V,wo:V,wi:V,c:V,rough:f32,coated:bool,vndf:bool)->(V,f32){
  let spec=f*d*g(nv)*g(nl)/(4.*nv*nl);
  (add(scale(c,(1.-fi)*(1.-fo)/pi),[spec;3]),0.5*nl/pi+0.5*if vndf{d*g(nv)/(4.*nv)}else{d*nh/(4.*vh)})
 }
-fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool)->V{trace_portal(hit,blocked,o,v,r,white,light,rough,vndf,sky,sky_mis,None,None)}
+fn trace(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool)->V{trace_portal(hit,blocked,o,v,r,white,light,rough,vndf,sky,sky_mis,None,None,false)}
 use plasma_render_core::portal::{Portal,PortalSet};
 fn sky_pdf(o:V,d:V,portal:Option<&PortalSet>)->f32{let u=if d[1]>0.{0.5/std::f32::consts::PI}else{0.};portal.map_or(u,|p|0.5*u+0.5*p.pdf(o,d))}
-fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool,portal:Option<&PortalSet>,guide:Option<&PortalSet>)->V{
+fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,mut v:V,r:&mut Rng,white:bool,light:[f32;5],rough:f32,vndf:bool,sky:bool,sky_mis:bool,portal:Option<&PortalSet>,guide:Option<&PortalSet>,adaptive_guide:bool)->V{
  let mut th=[1.;3];let mut l=[0.;3];let mut prev=0.;let pi=std::f32::consts::PI;
  for b in 0..8{
  let h=hit(o,v);if h.t>1e8{if sky&&v[1]>0.{l=add(l,scale(th,if sky_mis&&b>0{power(prev,sky_pdf(o,v,portal))}else{1.}));}break}
@@ -43,10 +43,11 @@ fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,m
  let c=if white{[0.75;3]}else{ap1(h.c)};let coated=h.m==4&&!white;
  let wo=scale(v,-1.);let n=h.n;let ng=h.ng;
  o=add(add(o,scale(v,h.t)),scale(h.ng,0.002));
+ let gw=guide.map_or(0.,|g|if adaptive_guide{g.guidance_weight(o,n)}else{0.25});
  if sky&&sky_mis{
  let dir=if let Some(p)=portal.filter(|_|r.next_f32()<0.5){p.sample(o,r.next_f32(),r.next_f32(),r.next_f32())}else{let y=r.next_f32();let phi=2.*pi*r.next_f32();let rad=(1.-y*y).sqrt();[rad*phi.cos(),y,rad*phi.sin()]};let nl=dot(n,dir);let pdf=sky_pdf(o,dir,portal);
  if dir[1]>0.&&pdf>0.&&nl>0.&&dot(ng,dir)>0.&&!blocked(o,dir,1e8){
- let(f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);let p=guide.map_or(p,|g|0.75*p+0.25*g.pdf(o,dir));
+ let(f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);let p=guide.map_or(p,|g|(1.-gw)*p+gw*g.pdf(o,dir));
  l=add(l,scale(mul(th,f),nl/pdf*if b==7{1.}else{power(pdf,p)}));
  }}
  if !sky{let lp=[light[0]+(2.*r.next_f32()-1.)*light[3],light[1],light[2]+(2.*r.next_f32()-1.)*light[4]];
@@ -55,7 +56,7 @@ fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,m
  let pdf=light_pdf(dist,dir[1],light);let (f,p)=coat_eval(n,wo,dir,c,rough,coated,vndf);
  l=add(l,scale(mul(th,f),12.*nl/pdf*power(pdf,p)));
  }}
- if let Some(g)=guide.filter(|_|r.next_f32()<0.25){v=g.sample(o,r.next_f32(),r.next_f32(),r.next_f32());}else{
+ if let Some(g)=guide.filter(|_|r.next_f32()<gw){v=g.sample(o,r.next_f32(),r.next_f32(),r.next_f32());}else{
  let t=normalize(cross(n,if n[1].abs()>0.9{[1.,0.,0.]}else{[0.,1.,0.]}));
  let phi=2.*pi*r.next_f32();let u=r.next_f32();
  let spec=coated&&r.next_f32()<0.5;
@@ -65,7 +66,7 @@ fn trace_portal(hit:&impl Fn(V,V)->Hit,blocked:&impl Fn(V,V,f32)->bool,mut o:V,m
  if spec&&dot(wo,h)<=0.{break}
  v=if spec{normalize(add(scale(h,2.*dot(wo,h)),scale(wo,-1.)))}else{h};}
  let nl=dot(n,v);if nl<=0.||dot(ng,v)<=0.{break}
- let(f,p)=coat_eval(n,wo,v,c,rough,coated,vndf);let p=guide.map_or(p,|g|0.75*p+0.25*g.pdf(o,v));if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
+ let(f,p)=coat_eval(n,wo,v,c,rough,coated,vndf);let p=guide.map_or(p,|g|(1.-gw)*p+gw*g.pdf(o,v));if p<=0.{break}prev=p;th=mul(th,scale(f,nl/p));
  }l
 }
 
@@ -87,9 +88,9 @@ fn viewport_demo()->std::io::Result<()>{
  let camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
  let (w,h)=if std::env::var_os("PRC_VIEWPORT_HALF").is_some(){(128usize,96usize)}else{(256usize,192usize)};
  let guide_camera=Camera::new([3.,1.5,2.],[0.,1.2,0.],[0.,1.,0.],Projection::Perspective{vertical_fov:65.}).unwrap();
- let portal=if std::env::var_os("PRC_VIEWPORT_PORTAL").is_some(){Some(PortalSet::new(vec![Portal::new([-4.,0.,-3.],[0.,3.,0.],[0.,0.,6.]).unwrap()]).unwrap())}else{None};let guide=if std::env::var_os("PRC_VIEWPORT_GUIDE").is_some(){Some(PortalSet::new(vec![Portal::new([0.,0.,-0.8],[0.,2.2,0.],[0.,0.,1.6]).unwrap()]).unwrap())}else{None};let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
+ let portal=if std::env::var_os("PRC_VIEWPORT_PORTAL").is_some(){Some(PortalSet::new(vec![Portal::new([-4.,0.,-3.],[0.,3.,0.],[0.,0.,6.]).unwrap()]).unwrap())}else{None};let guide=if std::env::var_os("PRC_VIEWPORT_GUIDE").is_some(){Some(PortalSet::new(vec![Portal::new([0.,0.,-0.8],[0.,2.2,0.],[0.,0.,1.6]).unwrap()]).unwrap())}else{None};let adaptive_guide=std::env::var_os("PRC_VIEWPORT_ADAPTIVE_GUIDE").is_some();let sample:Sampler=std::sync::Arc::new(move|scene,i,frame|{
  let hit=|o,d|match scene.bvh().intersect(o,d,0.001,1e9){Some(h)=>{let n=if h.front{h.normal}else{scale(h.normal,-1.)};let c=match h.material{1=>[0.45,0.28,0.15],2=>[0.25,0.32,0.4],_=>[0.75;3]};Hit{t:h.t,n,ng:n,c,e:0.,m:0}},None=>Hit{t:1e9,n:[0.;3],ng:[0.;3],c:[0.;3],e:0.,m:0}};
- let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();trace_portal(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal.as_ref(),guide.as_ref())
+ let blocked=|o,d,max|scene.bvh().occluded(o,d,0.001,max);let mut r=Rng((i as u32).wrapping_mul(9781).wrapping_add(frame*6271+17));let (o,d)=camera.ray(w,h,(i%w)as f32+r.next_f32(),(i/w)as f32+r.next_f32()).unwrap();trace_portal(&hit,&blocked,o,d,&mut r,false,[0.,2.,0.,0.35,0.35],0.15,false,true,true,portal.as_ref(),guide.as_ref(),adaptive_guide)
  });
  let mut c=Controller::new();c.configure(&mut s,1,w,h,1,sample).unwrap();let reference=std::env::var_os("PRC_VIEWPORT_REFERENCE").is_some();if reference{c.budget(1,1024,16).unwrap();}let mut rev=a;let mut baseline=None;
  for (k,name) in ["closed","open","undo"].iter().enumerate(){

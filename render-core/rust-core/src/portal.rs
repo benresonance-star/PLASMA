@@ -9,6 +9,12 @@ impl Portal{
 pub struct PortalSet{portals:Vec<Portal>,area:f32}
 impl PortalSet{
  pub fn new(portals:Vec<Portal>)->Result<Self,&'static str>{let area=portals.iter().map(|p|p.area).sum::<f32>();if area<=0.||!area.is_finite(){return Err("invalid portal set")}Ok(Self{portals,area})}
+ /// Heuristic only: projected solid angle proxy, with conventional sampling retained.
+ pub fn guidance_weight(&self,o:V,n:V)->f32{
+ let mut score=0.;
+ for p in &self.portals{let center=add(p.origin,scale(add(p.u,p.v),0.5));let delta=add(center,scale(o,-1.));let d2=dot(delta,delta);if d2<=1e-8{continue}let d=scale(delta,1./d2.sqrt());score+=dot(n,d).max(0.)*dot(p.n,d).abs()*p.area/d2;}
+ (score/(1.+score)*0.5).clamp(0.,0.5)
+ }
  pub fn pdf(&self,o:V,d:V)->f32{self.portals.iter().map(|p|p.area/self.area*p.pdf(o,d)).sum()}
  pub fn sample(&self,o:V,choice:f32,u:f32,v:f32)->V{let mut x=choice*self.area;let mut p=self.portals.last().unwrap();for q in &self.portals{if x<q.area{p=q;break}x-=q.area;}normalize(add(add(add(p.origin,scale(p.u,u)),scale(p.v,v)),scale(o,-1.)))}
 }

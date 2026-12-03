@@ -35,6 +35,8 @@ for state in ('closed','open','undo'):
     assert len(out[state]['portal_candidates'])==6
     out[state]['guided_candidates']={p.name:metrics(load(p),ref) for p in sorted((root/'guided').glob(f'viewport-{state}-*.hdrbin'))}
     assert len(out[state]['guided_candidates'])==6
+    out[state]['adaptive_guided_candidates']={p.name:metrics(load(p),ref) for p in sorted((root/'adaptive-guided').glob(f'viewport-{state}-*.hdrbin'))}
+    assert len(out[state]['adaptive_guided_candidates'])==6
     a=out[state]['candidates'][f'viewport-{state}-17spp-raw.hdrbin']['relative_hdr_rmse']
     b=out[state]['portal_candidates'][f'viewport-{state}-17spp-raw.hdrbin']['relative_hdr_rmse']
     out[state]['portal_relative_error_reduction']=1-b/max(a,1e-12)
