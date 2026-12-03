@@ -1,0 +1,107 @@
+name: PRC optical laboratory
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [render-core/architecture-lab]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --manifest-path render-core/rust-core/Cargo.toml --bin render
+      - run: python -m pip install pillow numpy
+      - name: Render paired doorway states
+        run: |
+          python render-core/architecture-lab/optical_lab.py evidence
+          for state in closed open; do
+            mkdir -p evidence/$state
+            (
+              cd evidence/$state
+              timeout 240 env PRC_OBJ=../$state.obj PRC_EYE=3,1.5,2 PRC_TARGET=0,1.2,0 PRC_SIZE=512 PRC_SPP=64 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 PRC_SKY_MIS=1 ../../render-core/rust-core/target/release/render
+              python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+            )
+          done
+          mkdir -p evidence/refit
+          (
+            cd evidence/refit
+            timeout 240 env PRC_OBJ=../closed.obj PRC_REFIT_OBJ=../open.obj PRC_EYE=3,1.5,2 PRC_TARGET=0,1.2,0 PRC_SIZE=512 PRC_SPP=64 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_DENOISE=1 PRC_SKY_MIS=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> render.log
+            python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+          )
+          python - <<'PY'
+          import numpy as np,json
+          a,b=[np.fromfile('evidence/'+s+'/material-linear.f32',dtype='<f4').reshape(-1,3) for s in ('closed','open')]
+          assert np.isfinite(a).all() and np.isfinite(b).all()
+          w=np.array([.2722287,.6740818,.0536895])
+          result={'closed_mean':float((a@w).mean()),'open_mean':float((b@w).mean()),'hdr_rmse':float(np.sqrt(np.mean((a-b)**2)))}
+          regions={'left_wall':(30,160,120,350),'right_wall':(365,160,440,300),'floor':(230,440,400,490)}
+          la,lb=(a@w).reshape(512,512),(b@w).reshape(512,512)
+          result['stationary_image_regions']={}
+          for name,(x,y,X,Y) in regions.items():
+              c,d=float(la[y:Y,x:X].mean()),float(lb[y:Y,x:X].mean())
+              result['stationary_image_regions'][name]={'closed':c,'open':d,'ratio':d/c if c>0 else None,'pixel_bounds':[x,y,X,Y]}
+          refit=np.fromfile('evidence/refit/material-linear.f32',dtype='<f4').reshape(-1,3)
+          assert refit.shape==b.shape and np.isfinite(refit).all()
+          result['refit_max_abs']=float(np.max(np.abs(refit-b)))
+          result['refit_byte_identical']=refit.tobytes()==b.tobytes()
+          open('evidence/comparison.json','w').write(json.dumps(result,indent=2))
+          PY
+          cmp evidence/open/material-linear.f32 evidence/refit/material-linear.f32
+      - name: Progressive viewport evidence
+        run: |
+          mkdir -p evidence/viewport
+          cd evidence/viewport
+          PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Half-resolution preview benchmark
+        run: |
+          mkdir -p evidence/viewport-half
+          cd evidence/viewport-half
+          PRC_VIEWPORT_HALF=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Experimental portal sampling
+        run: |
+          mkdir -p evidence/portal
+          cd evidence/portal
+          PRC_VIEWPORT_PORTAL=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Guided continuation experiment
+        run: |
+          mkdir -p evidence/guided
+          cd evidence/guided
+          PRC_VIEWPORT_GUIDE=1 PRC_VIEWPORT_PORTAL=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Position weighted guidance experiment
+        run: |
+          mkdir -p evidence/adaptive-guided
+          cd evidence/adaptive-guided
+          PRC_VIEWPORT_ADAPTIVE_GUIDE=1 PRC_VIEWPORT_GUIDE=1 PRC_VIEWPORT_PORTAL=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Physical reference convergence
+        run: |
+          mkdir -p evidence/reference
+          cd evidence/reference
+          PRC_VIEWPORT_REFERENCE=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> reference.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Passive learning parity and diagnostics
+        run: |
+          mkdir -p evidence/learning
+          cd evidence/learning
+          PRC_VIEWPORT_LEARN=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          for f in ../viewport/*-raw.hdrbin; do cmp "$f" "$(basename "$f")"; done
+          python -c "import csv; from pathlib import Path; [(_ for _ in ()).throw(ValueError(str(p))) if not list(csv.DictReader(p.open())) else None for p in Path('.').glob('learning-*.csv')]; assert len(list(Path('.').glob('learning-*.csv')))==3"
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Independent seed reference
+        run: |
+          mkdir -p evidence/reference-independent
+          cd evidence/reference-independent
+          PRC_VIEWPORT_SEED=18372619 PRC_VIEWPORT_REFERENCE=1 PRC_VIEWPORT_DEMO=1 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> viewport.log
+          python -c "from PIL import Image; from pathlib import Path; [Image.open(p).save(p.with_suffix('.png')) for p in Path('.').glob('*.ppm')]"
+      - name: Matched HDR fidelity assessment
+        run: python render-core/architecture-lab/fidelity.py evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: optical-doorway-evidence
+          path: evidence/

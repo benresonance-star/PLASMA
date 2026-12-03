@@ -48,3 +48,37 @@ pub mod backend;
 pub mod temporal;
 
 pub mod gpu_scene;
+
+pub mod scene_cache;
+
+pub mod invalidation;
+
+pub mod render_session;
+
+pub mod world_changes;
+
+pub mod persistent;
+
+pub mod worker_pool;
+
+pub mod world_adapter;
+
+pub mod surface_map;
+
+pub mod ledger_consumer;
+
+pub mod viewport_controller;
+
+pub mod viewport_camera;
+
+pub mod viewport_display;
+
+pub mod viewport_filter;
+
+pub mod viewport_guides;
+
+pub mod portal;
+
+pub mod radiance_cache;
+
+pub mod directional_radiance;

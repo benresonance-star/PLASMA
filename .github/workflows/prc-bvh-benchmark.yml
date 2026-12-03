@@ -1,0 +1,109 @@
+name: PRC matched BVH benchmark
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [render-core/architecture-lab]
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire pinned mesh and build
+        run: |
+          git init /tmp/sponza
+          git -C /tmp/sponza remote add origin https://github.com/jimmiebergmann/Sponza.git
+          git -C /tmp/sponza fetch --depth=1 origin 222338979d32f4f4818466291bdbc29f192b86ba
+          mesh=$(git -C /tmp/sponza ls-tree -r --name-only FETCH_HEAD | grep -iE '(^|/)sponza[.]obj$' | head -n 1)
+          git -C /tmp/sponza show "FETCH_HEAD:$mesh" > /tmp/sponza.obj
+          python - <<'PY'
+          with open('/tmp/sponza.obj') as src, open('/tmp/sponza-m.obj','w') as dst:
+              for line in src:
+                  p=line.split()
+                  if not p: continue
+                  if p[0]=='v': dst.write('v '+' '.join(str(float(x)*.01) for x in p[1:4])+'\n')
+                  elif p[0]=='f':
+                      ids=[x.split('/')[0] for x in p[1:]]
+                      for i in range(1,len(ids)-1): dst.write('f '+' '.join([ids[0],ids[i],ids[i+1]])+'\n')
+          PY
+          cargo test --manifest-path render-core/rust-core/Cargo.toml
+          cargo build --release --manifest-path render-core/rust-core/Cargo.toml --bin render
+      - name: Paired same-runner trials
+        run: |
+          mkdir -p evidence
+          export PRC_OBJ=/tmp/sponza-m.obj PRC_EYE=-10,1.8,0 PRC_TARGET=8,2.5,0 PRC_SIZE=256 PRC_SPP=4 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_THREADS=4
+          for trial in 1 2 3; do
+            if [ "$trial" = 2 ]; then modes="binned exact"; else modes="exact binned"; fi
+            for mode in $modes; do
+              mkdir -p evidence/$trial-$mode
+              (
+                cd evidence/$trial-$mode
+                unset PRC_BINNED_BVH
+                if [ "$mode" = binned ]; then export PRC_BINNED_BVH=1; fi
+                timeout 180 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render"
+                sha256sum material-linear.f32 > hdr.sha256
+              )
+            done
+            cmp evidence/$trial-exact/material-linear.f32 evidence/$trial-binned/material-linear.f32
+          done
+      - name: Complex mesh refit parity
+        run: |
+          python - <<'PY'
+          n=0
+          with open('/tmp/sponza-m.obj') as src, open('/tmp/sponza-edited.obj','w') as dst:
+              for line in src:
+                  p=line.split()
+                  if p and p[0]=='v':
+                      n+=1
+                      x,y,z=map(float,p[1:4])
+                      if -2<x<2 and y<3: x+=0.15
+                      dst.write(f'v {x} {y} {z}\n')
+                  else: dst.write(line)
+          PY
+          export PRC_EYE=-10,1.8,0 PRC_TARGET=8,2.5,0 PRC_SIZE=256 PRC_SPP=16 PRC_EV=2 PRC_HDR=1 PRC_MATERIAL_ONLY=1 PRC_THREADS=4 PRC_SKY_MIS=1
+          for mode in original fresh refit undo; do
+            mkdir -p evidence/complex-$mode
+            (
+              cd evidence/complex-$mode
+              unset PRC_REFIT_OBJ PRC_BINNED_BVH
+              export PRC_OBJ=/tmp/sponza-m.obj
+              case "$mode" in
+                fresh) export PRC_OBJ=/tmp/sponza-edited.obj;;
+                refit) export PRC_REFIT_OBJ=/tmp/sponza-edited.obj;;
+                undo) export PRC_OBJ=/tmp/sponza-edited.obj PRC_REFIT_OBJ=/tmp/sponza-m.obj;;
+              esac
+              timeout 240 "$GITHUB_WORKSPACE/render-core/rust-core/target/release/render" 2> render.log
+              sha256sum material-linear.f32 > hdr.sha256
+            )
+          done
+          cmp evidence/complex-fresh/material-linear.f32 evidence/complex-refit/material-linear.f32
+          cmp evidence/complex-original/material-linear.f32 evidence/complex-undo/material-linear.f32
+      - name: Matched persistent storage comparison
+        run: |
+          set -o pipefail
+          mkdir -p evidence/persistent
+          for variant in full shared paged; do
+            case "$variant" in
+              full) rev=69057e1d88368681cc87b861e67d7cc2ce0594c8;;
+              shared) rev=e26eececbd05fefbe472253bf37ac34d90f7526d;;
+              paged) rev=HEAD;;
+            esac
+            if [ "$rev" != HEAD ]; then git fetch --no-tags --depth=1 origin "$rev"; fi
+            git worktree add --detach "/tmp/prc-$variant" "$rev"
+            cp render-core/rust-core/tests/persistent_performance.rs "/tmp/prc-$variant/render-core/rust-core/tests/"
+            manifest="/tmp/prc-$variant/render-core/rust-core/Cargo.toml"
+            cargo test --release --manifest-path "$manifest" --test persistent_performance --no-run --message-format=json > "/tmp/prc-$variant-build.jsonl"
+            bin=$(python -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,open(sys.argv[1])) if x.get("reason")=="compiler-artifact" and x.get("target",{}).get("name")=="persistent_performance" and x.get("executable")))' "/tmp/prc-$variant-build.jsonl")
+            test -x "$bin"
+            /usr/bin/time -v "$bin" --ignored --nocapture 2>&1 | tee "evidence/persistent/$variant.log"
+          done
+      - name: Flat traversal comparison
+        run: |
+          set -o pipefail
+          cargo test --manifest-path render-core/rust-core/Cargo.toml --release --test flat_performance -- --ignored --nocapture 2>&1 | tee evidence/flat-performance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-bvh-evidence
+          path: evidence/

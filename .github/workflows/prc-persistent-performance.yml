@@ -1,0 +1,26 @@
+name: PRC persistent performance
+on:
+  push:
+    branches: [render-core/architecture-lab]
+    paths: ['render-core/rust-core/**', '.github/workflows/prc-persistent-performance.yml']
+  workflow_dispatch:
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: render-core/rust-core
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release regression tests
+        run: cargo test --release
+      - name: Persistent performance probe
+        run: |
+          set -o pipefail
+          /usr/bin/time -v cargo test --release --test persistent_performance -- --ignored --nocapture 2>&1 | tee persistent-performance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: persistent-performance
+          path: render-core/rust-core/persistent-performance.log
